@@ -14,6 +14,8 @@ export interface ITTSProvider {
  */
 export class EdgeTTSProvider implements ITTSProvider {
   name = 'Microsoft-Edge-TTS';
+  private static ttsCache = new Map<string, string>();
+  private static readonly MAX_CACHE_ENTRIES = 64;
 
   private voiceMap: Record<string, string> = {
     'kn-IN': 'kn-IN-SapnaNeural',
@@ -38,6 +40,18 @@ export class EdgeTTSProvider implements ITTSProvider {
       };
     }
 
+    const cacheKey = `${voice}::${spokenText}`;
+    const cachedAudio = EdgeTTSProvider.ttsCache.get(cacheKey);
+    if (cachedAudio) {
+      return {
+        audioBase64: cachedAudio,
+        mimeType: 'audio/mpeg',
+        provider: this.name,
+        onDeviceFallback: false,
+        isMock: false,
+      };
+    }
+
     try {
       console.log(`[TTS] Synthesizing speech with ${voice} (${spokenText.length} chars)...`);
       const tts = new MsEdgeTTS();
@@ -46,8 +60,15 @@ export class EdgeTTSProvider implements ITTSProvider {
       const audioBuffer = await this.synthesizeToBuffer(tts, spokenText, 6000);
 
       if (audioBuffer && audioBuffer.length > 200) {
+        const audioBase64 = audioBuffer.toString('base64');
+        if (EdgeTTSProvider.ttsCache.size >= EdgeTTSProvider.MAX_CACHE_ENTRIES) {
+          const oldestKey = EdgeTTSProvider.ttsCache.keys().next().value;
+          if (oldestKey !== undefined) EdgeTTSProvider.ttsCache.delete(oldestKey);
+        }
+        EdgeTTSProvider.ttsCache.set(cacheKey, audioBase64);
+
         return {
-          audioBase64: audioBuffer.toString('base64'),
+          audioBase64,
           mimeType: 'audio/mpeg',
           provider: this.name,
           onDeviceFallback: false,

@@ -8,10 +8,30 @@
 
 let expoAudio = null;
 let expoSpeech = null;
+let legacyFileSystem = null;
 let audioInitAttempted = false;
 let speechInitAttempted = false;
+let fsInitAttempted = false;
 let activeAudioPlayer = null;
+let activePlayerSubscription = null;
 let activePlaybackTimer = null;
+let activeTempAudioUri = null;
+
+function getLegacyFileSystem() {
+  if (!fsInitAttempted) {
+    fsInitAttempted = true;
+    try {
+      legacyFileSystem = require('expo-file-system/legacy');
+    } catch (_) {
+      try {
+        legacyFileSystem = require('expo-file-system');
+      } catch (_2) {
+        legacyFileSystem = null;
+      }
+    }
+  }
+  return legacyFileSystem;
+}
 
 export function getExpoAudio() {
   if (!audioInitAttempted) {
@@ -50,19 +70,23 @@ export function isSpeechSupported() {
 }
 
 /**
- * Requests microphone recording permissions
+ * Requests microphone recording permissions.
+ * Returns { granted: boolean, canAskAgain: boolean }
  */
 export async function requestMicrophonePermission() {
   const mod = getExpoAudio();
   if (mod && mod.AudioModule && typeof mod.AudioModule.requestRecordingPermissionsAsync === 'function') {
     try {
       const res = await mod.AudioModule.requestRecordingPermissionsAsync();
-      return Boolean(res && res.granted);
+      return {
+        granted: Boolean(res && res.granted),
+        canAskAgain: res?.canAskAgain !== false,
+      };
     } catch (err) {
       console.warn('[NativeAudioBridge] Error requesting mic permission:', err);
     }
   }
-  return false;
+  return { granted: false, canAskAgain: true };
 }
 
 /**
@@ -99,8 +123,17 @@ export async function configureAudioPlaybackMode() {
   }
 }
 
+function cleanupTempAudioFile(uri) {
+  if (!uri) return;
+  const fsMod = getLegacyFileSystem();
+  if (fsMod && typeof fsMod.deleteAsync === 'function') {
+    fsMod.deleteAsync(uri, { idempotent: true }).catch(() => {});
+  }
+}
+
 /**
  * Stops any active audio playback (both expo-audio player and expo-speech)
+ * and releases listeners + temporary cache files.
  */
 export function stopAudioPlayback() {
   if (activePlaybackTimer) {
@@ -108,7 +141,15 @@ export function stopAudioPlayback() {
     activePlaybackTimer = null;
   }
 
-  // 1. Stop native expo-audio player
+  if (activePlayerSubscription) {
+    try {
+      if (typeof activePlayerSubscription.remove === 'function') {
+        activePlayerSubscription.remove();
+      }
+    } catch (_) {}
+    activePlayerSubscription = null;
+  }
+
   if (activeAudioPlayer) {
     try {
       if (typeof activeAudioPlayer.pause === 'function') {
@@ -121,98 +162,94 @@ export function stopAudioPlayback() {
     activeAudioPlayer = null;
   }
 
-  // 2. Stop expo-speech
+  if (activeTempAudioUri) {
+    const uriToDelete = activeTempAudioUri;
+    activeTempAudioUri = null;
+    cleanupTempAudioFile(uriToDelete);
+  }
+
   stopSpeechSafe();
 }
 
 /**
  * Plays base64-encoded MP3 audio from the backend using expo-audio.
  * Falls back to expo-speech if audioBase64 is empty or playback fails.
- *
- * @param {string} audioBase64 - Base64 MP3 from Edge TTS backend
- * @param {string} fallbackText - Clean answer text for speech fallback
- * @param {object} options - { language: string, onDone: () => void, onError: (err) => void }
  */
 export async function playAudioResponse(audioBase64, fallbackText, options = {}) {
-  // Always stop previous playback before starting new
   stopAudioPlayback();
 
   const onDone = options.onDone || (() => {});
   const onError = options.onError || (() => {});
 
-  // If no base64 audio returned, immediately use TTS speech fallback
   if (!audioBase64 || typeof audioBase64 !== 'string' || audioBase64.length < 100) {
     console.log('[NativeAudioBridge] No audioBase64 provided. Using on-device speech fallback.');
     const spoke = speakSafe(fallbackText, {
       language: options.language,
       onDone,
-      onError: onDone,
+      onError: () => {
+        onError(new Error('On-device speech fallback failed.'));
+        onDone();
+      },
     });
     if (!spoke) onDone();
     return;
   }
 
   try {
-    let FileSystem;
-    try {
-      FileSystem = require('expo-file-system/legacy');
-    } catch (_) {
-      FileSystem = require('expo-file-system');
-    }
-    if (!FileSystem || !FileSystem.cacheDirectory) {
+    const fsMod = getLegacyFileSystem();
+    if (!fsMod || !fsMod.cacheDirectory) {
       throw new Error('FileSystem cache directory unavailable');
     }
 
-    // 1. Write base64 audio to temporary cache file
-    const fileUri = `${FileSystem.cacheDirectory}hc_voice_answer_${Date.now()}.mp3`;
-    await FileSystem.writeAsStringAsync(fileUri, audioBase64, {
-      encoding: FileSystem.EncodingType?.Base64 || 'base64',
+    const fileUri = `${fsMod.cacheDirectory}hc_voice_answer_${Date.now()}.mp3`;
+    await fsMod.writeAsStringAsync(fileUri, audioBase64, {
+      encoding: fsMod.EncodingType?.Base64 || 'base64',
     });
+    activeTempAudioUri = fileUri;
 
-    // 2. Configure audio mode to speaker
     await configureAudioPlaybackMode();
 
     const expoAudioMod = getExpoAudio();
-    if (!expoAudioMod) {
-      throw new Error('expo-audio module not available');
+    if (!expoAudioMod || typeof expoAudioMod.createAudioPlayer !== 'function') {
+      throw new Error('createAudioPlayer function unavailable');
     }
 
-    // 3. Play using expo-audio player
-    if (typeof expoAudioMod.createAudioPlayer === 'function') {
-      const player = expoAudioMod.createAudioPlayer(fileUri);
-      activeAudioPlayer = player;
+    const player = expoAudioMod.createAudioPlayer(fileUri);
+    activeAudioPlayer = player;
 
-      // Estimate approximate duration from base64 length (~3KB per sec of 24kbps MP3)
-      const approxDurationSec = Math.max(3, Math.min(30, Math.round(audioBase64.length / 4000)));
+    const approxDurationSec = Math.max(3, Math.min(35, Math.round(audioBase64.length / 8000)));
+    let completed = false;
+    const finishPlayback = () => {
+      if (completed) return;
+      completed = true;
+      stopAudioPlayback();
+      onDone();
+    };
 
-      // Listen for playback completion
-      if (player.addListener && typeof player.addListener === 'function') {
-        const sub = player.addListener('playbackStatusUpdate', (status) => {
-          if (status && (status.didJustFinish || status.isLoaded === false)) {
-            stopAudioPlayback();
-            onDone();
-          }
-        });
-      }
-
-      // Safety timeout timer in case listener doesn't fire
-      activePlaybackTimer = setTimeout(() => {
-        stopAudioPlayback();
-        onDone();
-      }, (approxDurationSec + 1) * 1000);
-
-      player.play();
-      console.log(`[NativeAudioBridge] Playing audio response via expo-audio player (~${approxDurationSec}s)...`);
-      return;
+    if (player.addListener && typeof player.addListener === 'function') {
+      activePlayerSubscription = player.addListener('playbackStatusUpdate', (status) => {
+        if (status && (status.didJustFinish || status.isLoaded === false)) {
+          finishPlayback();
+        }
+      });
     }
 
-    throw new Error('createAudioPlayer function unavailable');
+    activePlaybackTimer = setTimeout(() => {
+      finishPlayback();
+    }, (approxDurationSec + 2) * 1000);
+
+    player.play();
+    console.log(`[NativeAudioBridge] Playing audio response via expo-audio (~${approxDurationSec}s)...`);
   } catch (playErr) {
     console.warn(`[NativeAudioBridge] Audio playback notice (${playErr?.message}). Falling back to expo-speech.`);
+    stopAudioPlayback();
     const spoke = speakSafe(fallbackText, {
       language: options.language,
       onDone,
-      onError: onDone,
+      onError: () => {
+        onError(playErr);
+        onDone();
+      },
     });
     if (!spoke) onDone();
   }
@@ -226,10 +263,12 @@ export function speakSafe(text, options = {}) {
   if (speech && typeof speech.speak === 'function') {
     try {
       const clean = (text || '')
-        .replace(/[*_#`~\[\](){}<>|\\]/g, '')
+        .replace(/[*_#`~[\](){}<>|\\]/g, '')
         .replace(/https?:\/\/\S+/g, '')
         .replace(/[•–—]/g, ' ')
         .trim();
+
+      if (!clean) return false;
 
       speech.speak(clean, {
         language: options.language || 'en-IN',

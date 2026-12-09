@@ -35,8 +35,13 @@ export class GroqSTTProvider implements ISTTProvider {
     if (!this.client) {
       throw new Error('Groq API key not configured for Speech-to-Text.');
     }
-    if (!audioBuffer || audioBuffer.length === 0) {
-      throw new Error('Empty audio buffer received.');
+    if (!audioBuffer || audioBuffer.length < 1000) {
+      return {
+        text: '[unintelligible]',
+        language: languageHint || 'en-IN',
+        provider: this.name,
+        isMock: false,
+      };
     }
 
     // Clean mime type
@@ -59,6 +64,7 @@ export class GroqSTTProvider implements ISTTProvider {
       file,
       model: 'whisper-large-v3',
       language: isoLang,
+      prompt: 'HoneyChain beekeeping assistant: hive, apiary, temperature, weight, harvest, inspection, honey, ಜೇನು, मधुमक्खी',
       response_format: 'verbose_json',
       temperature: 0.0,
     });

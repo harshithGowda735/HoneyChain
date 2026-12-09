@@ -12,6 +12,7 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
+  Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../constants/colors';
@@ -106,18 +107,27 @@ export function TalkToHoneyChain({ visible, onClose }) {
   const [needsHumanSupport, setNeedsHumanSupport] = useState(false);
   const [isCallbackSaved, setIsCallbackSaved] = useState(false);
   const [isSubmittingCallback, setIsSubmittingCallback] = useState(false);
+  const [turnMetrics, setTurnMetrics] = useState(null);
+  const [lastFailedAudioUri, setLastFailedAudioUri] = useState('');
 
   // Text query mode
   const [textInput, setTextInput] = useState('');
   const [canRecord, setCanRecord] = useState(false);
 
-  // Audio references
+  // Audio references & concurrency guards
   const recorderRef = useRef(null);
   const recordTimerRef = useRef(null);
+  const maxRecordTimerRef = useRef(null);
   const recordStartTimeRef = useRef(0);
+  const isPressHeldRef = useRef(false);
+  const isBusyRef = useRef(false);
+  const greetingReqIdRef = useRef(0);
 
   const cleanupAudio = useCallback(async () => {
+    greetingReqIdRef.current += 1;
+    isPressHeldRef.current = false;
     clearInterval(recordTimerRef.current);
+    clearTimeout(maxRecordTimerRef.current);
     if (recorderRef.current) {
       try {
         if (typeof recorderRef.current.stop === 'function') {
@@ -142,11 +152,13 @@ export function TalkToHoneyChain({ visible, onClose }) {
    */
   const playGreetingAudio = useCallback(async (greeting, lang) => {
     if (!greeting) return;
+    const reqId = ++greetingReqIdRef.current;
     setIsPlayingGreeting(true);
 
     try {
       // 1. Try fetching high-quality neural Edge TTS audio from backend
       const ttsRes = await synthesizeSpeech(greeting, lang);
+      if (reqId !== greetingReqIdRef.current) return;
       if (ttsRes && ttsRes.audioBase64) {
         await playAudioResponse(ttsRes.audioBase64, greeting, {
           language: lang,
@@ -157,6 +169,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
       }
     } catch (_) {}
 
+    if (reqId !== greetingReqIdRef.current) return;
     // 2. Fallback to on-device speech
     const spoke = speakSafe(greeting, {
       language: lang,
@@ -166,7 +179,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
     if (!spoke) setIsPlayingGreeting(false);
   }, []);
 
-  // When modal becomes visible: set greeting, play greeting voice, and verify server
+  // When modal becomes visible: set greeting, play greeting voice once, and verify server
   useEffect(() => {
     if (visible) {
       const initialGreeting = getTimeBasedGreeting(beekeeperName, selectedLanguage);
@@ -191,12 +204,14 @@ export function TalkToHoneyChain({ visible, onClose }) {
     } else {
       cleanupAudio();
     }
-  }, [visible, beekeeperName, selectedLanguage, playGreetingAudio, cleanupAudio]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   /**
    * BARGE-IN HANDLER: Stops any currently active speech playback
    */
   const stopPlayback = () => {
+    greetingReqIdRef.current += 1;
     stopAudioPlayback();
     setIsPlayingGreeting(false);
     if (assistantState === 'speaking') {
@@ -215,10 +230,31 @@ export function TalkToHoneyChain({ visible, onClose }) {
     playGreetingAudio(newGreeting, langCode);
   };
 
+  const submitAudioTurn = async (uri) => {
+    if (isBusyRef.current) return;
+    isBusyRef.current = true;
+    setLastFailedAudioUri('');
+    setAssistantState('transcribing');
+
+    try {
+      const response = await sendVoiceTurn(uri, selectedLanguage);
+      handleResponse(response);
+    } catch (err) {
+      console.warn('[Voice Assistant] Processing error:', err?.message);
+      setLastFailedAudioUri(uri);
+      setErrorMessage(err?.message || 'Error communicating with HoneyChain AI backend.');
+      setAssistantState('error');
+    } finally {
+      isBusyRef.current = false;
+    }
+  };
+
   /**
-   * PUSH-TO-TALK: Press and Hold to record
+   * PUSH-TO-TALK: Press and Hold to record (with async release race guard + 30s max cap)
    */
   const handlePressIn = async () => {
+    if (isBusyRef.current || recorderRef.current) return;
+    isPressHeldRef.current = true;
     stopPlayback();
     setErrorMessage('');
     setIsCallbackSaved(false);
@@ -226,21 +262,39 @@ export function TalkToHoneyChain({ visible, onClose }) {
     try {
       const expoAudio = getExpoAudio();
       if (!expoAudio) {
+        isPressHeldRef.current = false;
         setErrorMessage('Native audio recording requires a development build. You can also type your question below.');
         return;
       }
 
-      const hasPermission = await requestMicrophonePermission();
-      if (!hasPermission) {
+      const perm = await requestMicrophonePermission();
+      if (!perm.granted) {
+        isPressHeldRef.current = false;
         setErrorMessage('Microphone permission is required to record audio.');
         Alert.alert(
           'Microphone Permission Required',
-          'HoneyChain needs access to your microphone so you can speak your questions. Please allow microphone access in device settings.'
+          perm.canAskAgain
+            ? 'HoneyChain needs access to your microphone so you can speak your questions.'
+            : 'Microphone permission was permanently denied. Please enable it in Android Settings.',
+          perm.canAskAgain
+            ? [{ text: 'OK' }]
+            : [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Open Settings', onPress: () => Linking.openSettings() },
+              ]
         );
         return;
       }
 
+      if (!isPressHeldRef.current) {
+        return;
+      }
+
       await configureAudioRecordingMode();
+
+      if (!isPressHeldRef.current) {
+        return;
+      }
 
       // Initialize recorder using expo-audio
       if (expoAudio.AudioModule?.AudioRecorder) {
@@ -248,6 +302,12 @@ export function TalkToHoneyChain({ visible, onClose }) {
           expoAudio.RecordingPresets?.HIGH_QUALITY || {}
         );
         await recorder.prepareToRecordAsync();
+        if (!isPressHeldRef.current) {
+          try {
+            await recorder.stop();
+          } catch (_) {}
+          return;
+        }
         recorder.record();
         recorderRef.current = recorder;
       } else {
@@ -262,7 +322,16 @@ export function TalkToHoneyChain({ visible, onClose }) {
       recordTimerRef.current = setInterval(() => {
         setRecordSeconds((s) => s + 1);
       }, 1000);
+
+      // Auto-stop after 30s so microphone never records indefinitely
+      clearTimeout(maxRecordTimerRef.current);
+      maxRecordTimerRef.current = setTimeout(() => {
+        if (recorderRef.current) {
+          handlePressOut();
+        }
+      }, 30000);
     } catch (err) {
+      isPressHeldRef.current = false;
       console.warn('[Voice Assistant] Record start notice:', err?.message);
       setErrorMessage(
         'Could not initialize microphone recording. Running in Expo Go requires a dev build. You can also type your question.'
@@ -275,18 +344,22 @@ export function TalkToHoneyChain({ visible, onClose }) {
    * PUSH-TO-TALK: Release to stop and process
    */
   const handlePressOut = async () => {
+    isPressHeldRef.current = false;
     clearInterval(recordTimerRef.current);
+    clearTimeout(maxRecordTimerRef.current);
 
     if (!recorderRef.current || assistantState !== 'recording') {
       return;
     }
 
     const durationMs = Date.now() - recordStartTimeRef.current;
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+
     if (durationMs < 450) {
       try {
-        await recorderRef.current.stop();
+        await recorder.stop();
       } catch (_) {}
-      recorderRef.current = null;
       setAssistantState('idle');
       setErrorMessage('Hold the microphone button down while speaking, then release.');
       return;
@@ -295,21 +368,17 @@ export function TalkToHoneyChain({ visible, onClose }) {
     setAssistantState('transcribing');
 
     try {
-      const recorder = recorderRef.current;
       await recorder.stop();
       const uri = recorder.uri;
-      recorderRef.current = null;
 
       if (!uri) {
         throw new Error('Recorded audio file URI unavailable.');
       }
 
-      setAssistantState('thinking');
-      const response = await sendVoiceTurn(uri, selectedLanguage);
-      handleResponse(response);
+      await submitAudioTurn(uri);
     } catch (err) {
-      console.warn('[Voice Assistant] Processing error:', err?.message);
-      setErrorMessage(err?.message || 'Error communicating with HoneyChain AI backend.');
+      console.warn('[Voice Assistant] Recording stop error:', err?.message);
+      setErrorMessage(err?.message || 'Error finalizing recorded audio.');
       setAssistantState('error');
     }
   };
@@ -319,10 +388,12 @@ export function TalkToHoneyChain({ visible, onClose }) {
    */
   const handleSendText = async (customText) => {
     const query = (customText || textInput).trim();
-    if (!query) return;
+    if (!query || isBusyRef.current) return;
 
+    isBusyRef.current = true;
     stopPlayback();
     setErrorMessage('');
+    setLastFailedAudioUri('');
     setIsCallbackSaved(false);
     setAssistantState('thinking');
     setTextInput('');
@@ -334,6 +405,8 @@ export function TalkToHoneyChain({ visible, onClose }) {
       console.warn('[Voice Assistant] Text query error:', err?.message);
       setErrorMessage(err?.message || 'Server not reachable. Please make sure the HoneyChain backend is running.');
       setAssistantState('error');
+    } finally {
+      isBusyRef.current = false;
     }
   };
 
@@ -350,6 +423,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
     setCitations(response.citations || []);
     setNeedsHumanSupport(Boolean(response.needsHumanSupport));
     setIsMockActive(Boolean(response.isMock));
+    setTurnMetrics(response.metrics || null);
     setAssistantState('speaking');
 
     // Playback response via Edge TTS audioBase64 MP3 (with expo-speech fallback)
@@ -522,6 +596,15 @@ export function TalkToHoneyChain({ visible, onClose }) {
                 <Text style={[styles.statusText, { color: colors.status.critical.text, flex: 1 }]}>
                   {errorMessage || 'An error occurred.'}
                 </Text>
+                {Boolean(lastFailedAudioUri) && (
+                  <TouchableOpacity
+                    onPress={() => submitAudioTurn(lastFailedAudioUri)}
+                    style={styles.stopButton}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.stopButtonText}>Retry</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             )}
           </View>
@@ -594,6 +677,15 @@ export function TalkToHoneyChain({ visible, onClose }) {
                       • {cite}
                     </Text>
                   ))}
+                </View>
+              )}
+
+              {/* Latency Breakdown */}
+              {turnMetrics && (
+                <View style={styles.citationsBox}>
+                  <Text style={styles.citationItem}>
+                    ⏱️ Total: {turnMetrics.totalLatencyMs}ms (STT {turnMetrics.sttLatencyMs}ms · RAG {turnMetrics.ragLatencyMs}ms · Context {turnMetrics.userContextLatencyMs}ms · LLM {turnMetrics.llmLatencyMs}ms · TTS {turnMetrics.ttsLatencyMs}ms)
+                  </Text>
                 </View>
               )}
 

@@ -11,12 +11,14 @@ export async function processVoiceSupportTurn({
   mimeType,
   language,
   uid,
+  idToken,
   textQuery,
 }: {
   audioBuffer?: Buffer;
   mimeType?: string;
   language: SupportedLanguage;
   uid: string;
+  idToken?: string;
   textQuery?: string;
 }): Promise<VoiceSupportResponse> {
   const startTime = Date.now();
@@ -95,7 +97,7 @@ export async function processVoiceSupportTurn({
   const ragStart = Date.now();
 
   const [beekeeperContext, relevantChunks] = await Promise.all([
-    fetchBeekeeperContext(uid).catch((err) => {
+    fetchBeekeeperContext(uid, idToken).catch((err) => {
       console.warn(`[Pipeline] Context fetch non-fatal notice: ${err.message}`);
       return null;
     }),

@@ -1,38 +1,16 @@
 import { Platform } from 'react-native';
-import * as Linking from 'expo-linking';
 import { auth } from './firebase';
 
-function resolveBackendUrl() {
-  const envUrl =
-    process.env.EXPO_PUBLIC_API_URL ||
-    process.env.EXPO_PUBLIC_VOICE_BACKEND_URL;
+const DEFAULT_SERVER_URL = Platform.select({
+  android: 'http://10.81.13.190:3001',
+  ios: 'http://10.81.13.190:3001',
+  default: 'http://localhost:3001',
+});
 
-  // Respect explicit HTTPS production URLs immediately
-  if (envUrl && envUrl.startsWith('https://')) {
-    return envUrl;
-  }
-
-  // Auto-detect computer LAN IP from Expo Metro URL (e.g. exp://192.168.119.37:8081)
-  if (Platform.OS !== 'web') {
-    try {
-      const metroUrl = Linking.createURL('/');
-      const match = metroUrl.match(/^(?:exp|http|https):\/\/([^:/]+)/i);
-      if (match && match[1] && match[1] !== 'localhost' && match[1] !== '127.0.0.1') {
-        return `http://${match[1]}:3001`;
-      }
-    } catch (_) {}
-  }
-
-  if (envUrl) return envUrl;
-
-  return Platform.select({
-    android: 'http://192.168.119.37:3001',
-    ios: 'http://192.168.119.37:3001',
-    default: 'http://localhost:3001',
-  });
-}
-
-export const BACKEND_URL = resolveBackendUrl();
+export const BACKEND_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  process.env.EXPO_PUBLIC_VOICE_BACKEND_URL ||
+  DEFAULT_SERVER_URL;
 
 /**
  * Checks if the HoneyChain AI Voice Support backend is reachable.
@@ -130,12 +108,7 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
   // 2. Read audio file to Base64 using expo-file-system/legacy
   let base64Audio = '';
   try {
-    let FileSystem;
-    try {
-      FileSystem = require('expo-file-system/legacy');
-    } catch (_) {
-      FileSystem = require('expo-file-system');
-    }
+    const FileSystem = require('expo-file-system/legacy');
     if (FileSystem && typeof FileSystem.readAsStringAsync === 'function') {
       base64Audio = await FileSystem.readAsStringAsync(audioUri, {
         encoding: FileSystem.EncodingType?.Base64 || 'base64',
@@ -145,10 +118,11 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
     console.warn('[VoiceSupportService] FileSystem base64 read warning:', fsErr?.message);
   }
 
-  // 3. Post as JSON with timeout & retry (eliminates FormDataPart issues)
+  // 3. Post as JSON with generous timeout and NO duplicate retries for stateful turn
   if (base64Audio) {
     const filename = audioUri.split('/').pop() || 'recording.m4a';
     const mimeType = filename.endsWith('.wav') ? 'audio/wav' : 'audio/m4a';
+    const t0 = Date.now();
 
     const response = await fetchWithRetry(
       endpoint,
@@ -167,8 +141,8 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
           clientUid,
         }),
       },
-      14000,
-      1
+      28000,
+      0
     );
 
     if (!response.ok) {
@@ -176,7 +150,11 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
       throw new Error(`Voice server responded with ${response.status}: ${errText}`);
     }
 
-    return await response.json();
+    const data = await response.json();
+    if (data && data.metrics) {
+      data.metrics.clientRoundTripMs = Date.now() - t0;
+    }
+    return data;
   }
 
   // 4. Fallback to multipart FormData with timeout & retry
@@ -240,6 +218,7 @@ export async function sendTextTurn(textQuery, language = 'kn-IN') {
   }
 
   const endpoint = `${BACKEND_URL}/api/voice-support/process`;
+  const t0 = Date.now();
   const response = await fetchWithRetry(
     endpoint,
     {
@@ -256,8 +235,8 @@ export async function sendTextTurn(textQuery, language = 'kn-IN') {
         clientUid,
       }),
     },
-    12000,
-    1
+    24000,
+    0
   );
 
   if (!response.ok) {
@@ -265,7 +244,11 @@ export async function sendTextTurn(textQuery, language = 'kn-IN') {
     throw new Error(`Voice server responded with ${response.status}: ${errText}`);
   }
 
-  return await response.json();
+  const data = await response.json();
+  if (data && data.metrics) {
+    data.metrics.clientRoundTripMs = Date.now() - t0;
+  }
+  return data;
 }
 
 /**

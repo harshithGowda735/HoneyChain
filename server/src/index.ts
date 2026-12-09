@@ -76,18 +76,15 @@ app.post(
       const token = bearerToken || (req.body.token as string) || '';
 
       let uid = 'anonymous_beekeeper';
+      let verifiedToken = '';
       if (token) {
         try {
           const verified = await verifyAuthToken(token);
           uid = verified.uid;
+          verifiedToken = token;
         } catch (authErr: any) {
-          console.warn(`[API] Auth notice (${authErr.message}). Using fallback UID.`);
-          if (req.body.clientUid) {
-            uid = String(req.body.clientUid);
-          }
+          console.warn(`[API] Auth verification failed (${authErr.message}); treating request as unauthenticated.`);
         }
-      } else if (req.body.clientUid) {
-        uid = String(req.body.clientUid);
       }
 
       const language = (req.body.language || 'en-IN') as SupportedLanguage;
@@ -115,6 +112,7 @@ app.post(
         mimeType,
         language,
         uid,
+        idToken: verifiedToken,
         textQuery,
       });
 

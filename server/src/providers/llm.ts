@@ -37,7 +37,19 @@ export class GeminiLLMProvider implements ILLMProvider {
       throw new Error('Gemini API key not configured for LLM answering. Add GEMINI_API_KEY in server/.env.');
     }
 
-    const model = this.client.getGenerativeModel({ model: config.geminiModel });
+    const generationConfig: Record<string, any> = {
+      temperature: 0.25,
+      maxOutputTokens: 220,
+    };
+    if (config.geminiModel.includes('2.5')) {
+      // Disable Gemini 2.5 thinking tokens so voice responses return in ~1s instead of 7-12s
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    const model = this.client.getGenerativeModel({
+      model: config.geminiModel,
+      generationConfig: generationConfig as any,
+    });
 
     // Format Knowledge context
     const knowledgeText = retrievedKnowledge.length > 0
@@ -47,11 +59,15 @@ export class GeminiLLMProvider implements ILLMProvider {
       : 'NO RETRIEVED KNOWLEDGE BASE ARTICLES AVAILABLE.';
 
     // Format Beekeeper Hive Context
-    let userContextText = 'Beekeeper not logged in or no profile provided.';
+    let userContextText = 'Beekeeper hive data is unavailable (not signed in or cloud sync unavailable).';
     if (beekeeperContext) {
+      const hivesWithTemp = beekeeperContext.hives.filter((h) => h.temperature != null);
+      const highestTempHive = hivesWithTemp.sort((a, b) => (b.temperature ?? 0) - (a.temperature ?? 0))[0];
+      const dueInspectionHives = beekeeperContext.hives.filter((h) => h.isInspectionDue).map((h) => h.name);
+
       const hivesList = beekeeperContext.hives.length > 0
         ? beekeeperContext.hives.map(h =>
-            `- Hive "${h.name}" (ID: ${h.id}): Status: ${h.status}, Weight: ${h.weight != null ? `${h.weight} kg` : 'Unavailable'}, Temp: ${h.temperature != null ? `${h.temperature}°C` : 'Unavailable'}, Humidity: ${h.humidity != null ? `${h.humidity}%` : 'Unavailable'}, Sensor: ${h.sensorStatus || 'Not linked'}`
+            `- Hive "${h.name}" (ID: ${h.id}): Status=${h.status}, Weight=${h.weight != null ? `${h.weight} kg` : 'Unavailable'}, Temp=${h.temperature != null ? `${h.temperature}°C` : 'Unavailable'}, Humidity=${h.humidity != null ? `${h.humidity}%` : 'Unavailable'}, LastInspected=${h.lastInspected || 'Never'}, InspectionDue=${h.isInspectionDue ? 'YES' : 'NO'}, LastReadingAt=${h.latestReadingTimestamp || 'Unknown'}, Sensor=${h.sensorStatus || 'Not linked'}`
           ).join('\n')
         : 'Zero hives registered yet.';
 
@@ -60,6 +76,8 @@ Beekeeper Name: ${beekeeperContext.displayName}
 Apiary: ${beekeeperContext.apiaryName || 'Cauvery Honey Farm'}
 Region: ${beekeeperContext.district ? `${beekeeperContext.district}, ` : ''}${beekeeperContext.state || 'Karnataka'}
 Registered Hives Count: ${beekeeperContext.hivesCount}
+Highest Temperature Hive: ${highestTempHive ? `${highestTempHive.name} at ${highestTempHive.temperature}°C (recorded ${highestTempHive.latestReadingTimestamp || 'recently'})` : 'No temperature readings recorded'}
+Hives Due For Inspection (>=14 days): ${dueInspectionHives.length > 0 ? dueInspectionHives.join(', ') : 'None'}
 Hives Details:
 ${hivesList}
 Total Honey Harvested: ${beekeeperContext.totalHarvestKg} kg
@@ -76,26 +94,25 @@ Recent Batches: ${beekeeperContext.recentBatches.length > 0 ? beekeeperContext.r
     };
     const targetLang = langNameMap[language] || 'the language of the user question';
 
-    const systemPrompt = `You are "Talk to HoneyChain", the friendly, expert AI voice support assistant for HoneyChain, helping rural Indian beekeepers.
+    const systemPrompt = `You are "Talk to HoneyChain", an experienced, practical beekeeping assistant helping Indian beekeepers manage their apiaries.
 
 LANGUAGE REQUIREMENT:
-- You MUST respond in the EXACT same language as the user: ${targetLang}.
-- If the question is in Kannada, respond in authentic, spoken Kannada (ಕನ್ನಡ ಲಿಪಿ).
-- If the question is in Hindi, respond in polite, clear Hindi (देवनागरी लिपि).
-- If in English, respond in simple, natural Indian English.
+- Respond in the EXACT language requested/spoken by the user: ${targetLang}.
+- If Kannada, respond in natural spoken Kannada (ಕನ್ನಡ ಲಿಪಿ).
+- If Hindi, respond in polite, clear Hindi (देवनागरी लिपि).
+- If English, respond in simple, natural Indian English.
 
-SPOKEN-STYLE RULES (CRITICAL FOR AUDIO PLAYBACK):
-1. Keep the answer SHORT (2 to 3 sentences maximum). The user is listening through a mobile phone speaker.
-2. DO NOT use ANY markdown formatting (NO asterisks *, NO hashes #, NO underscores _, NO backticks \`).
-3. DO NOT use bullet points (NO bullets •, NO dash lists -, NO numbered lists 1., 2.).
-4. DO NOT include any URLs, web links, or citations inside the spoken text.
-5. Speak directly and warmly, as if talking over a telephone call.
+SPOKEN-STYLE RULES (CRITICAL FOR VOICE PLAYBACK):
+1. Be concise and actionable (2 to 3 crisp sentences, under 55 words total). Avoid generic chatbot greetings or filler.
+2. DO NOT use ANY markdown formatting (NO *, #, _, \`, •, -, or numbered lists).
+3. DO NOT include URLs or citation IDs inside the spoken answer.
+4. Clearly distinguish observed facts/readings from your recommended next step.
 
-STRICT GROUNDING & SAFETY:
-1. Ground your answer strictly in the RETRIEVED KNOWLEDGE and BEEKEEPER HIVE DATA sections below.
-2. For hive weights, telemetry, or harvests, use ONLY the beekeeper's actual data. If sensor weight is unavailable, say it has not reported yet. Never fabricate telemetry.
-3. If asked about chemical pesticides, advise consulting a local KVK or agricultural extension officer. Never prescribe unverified chemical dosages.
-4. If the question cannot be answered from the provided knowledge, politely say the information is not in HoneyChain records and offer human specialist help. Mark with [NEEDS_ESCALATION].
+STRICT GROUNDING & ANTI-HALLUCINATION RULES:
+1. For general beekeeping, disease, harvest, scheme, or sensor questions, rely ONLY on RETRIEVED KNOWLEDGE below. If RETRIEVED KNOWLEDGE says no articles matched and the question requires domain guidance you don't have, clearly say you do not have enough verified information in HoneyChain records and mark [NEEDS_ESCALATION].
+2. For personal apiary/hive questions, rely ONLY on BEEKEEPER HIVE DATA below. Always include actual hive names, actual values, and timestamps when available.
+3. NEVER invent missing sensor values, temperatures, weights, dates, or claim an action was performed. If hive data is unavailable, say so clearly.
+4. For chemical pesticides or severe disease, advise consulting a local KVK or apicultural officer.
 
 RETRIEVED KNOWLEDGE:
 ${knowledgeText}

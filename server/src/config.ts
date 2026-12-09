@@ -33,8 +33,11 @@ export const config = {
   port: parseInt(process.env.PORT || '3001', 10),
   groqApiKey: process.env.GROQ_API_KEY || '',
   geminiApiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',
-  geminiModel: process.env.GEMINI_MODEL || 'gemini-1.5-flash',
-  geminiEmbeddingModel: process.env.GEMINI_EMBEDDING_MODEL || 'text-embedding-004',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  geminiEmbeddingModel:
+    process.env.GEMINI_EMBEDDING_MODEL && process.env.GEMINI_EMBEDDING_MODEL !== 'text-embedding-004'
+      ? process.env.GEMINI_EMBEDDING_MODEL
+      : 'gemini-embedding-001',
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'honeychain-fa9c9',
   serviceAccountPath: process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '',
   knowledgeDir: resolvedPaths.dir,

@@ -3,6 +3,7 @@ import { config } from '../config';
 
 export interface IEmbeddingProvider {
   name: string;
+  dimensions: number;
   embedText(text: string): Promise<number[]>;
   embedBatch(texts: string[]): Promise<number[][]>;
 }
@@ -25,17 +26,21 @@ export function cosineSimilarity(vecA: number[], vecB: number[]): number {
 }
 
 /**
- * Deterministic Word-Hash Vector Provider (Offline & Resilient Fallback)
- * Generates normalized 256-dimensional semantic term vectors.
- * Ensures local testing and offline ingestion work smoothly without charges or rate limits.
+ * Deterministic Unicode-aware Word-Hash Vector Provider (Offline Fallback)
+ * Generates normalized 256-dimensional vectors supporting English, Kannada, and Hindi.
  */
 export class LocalEmbeddingProvider implements IEmbeddingProvider {
   name = 'Local-Term-Vector';
-  private dimensions = 256;
+  dimensions = 256;
 
   async embedText(text: string): Promise<number[]> {
     const vec = new Array(this.dimensions).fill(0);
-    const words = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    // Preserve Unicode letters & numbers (Kannada, Devanagari, Latin)
+    const words = text
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
 
     for (const word of words) {
       let hash = 0;
@@ -67,12 +72,16 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
 }
 
 /**
- * Gemini Embedding Provider with automatic fallback to LocalEmbeddingProvider
+ * Gemini Embedding Provider (`gemini-embedding-001`, 3072-dim) with LRU query cache
+ * and explicit error logging before falling back to LocalEmbeddingProvider.
  */
 export class GeminiEmbeddingProvider implements IEmbeddingProvider {
   name = 'Gemini-Embedding';
+  dimensions = 3072;
   private client: GoogleGenerativeAI | null = null;
   private fallback = new LocalEmbeddingProvider();
+  private queryCache = new Map<string, number[]>();
+  private static readonly MAX_CACHE = 200;
 
   constructor() {
     if (config.geminiApiKey) {
@@ -81,15 +90,28 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
   }
 
   async embedText(text: string): Promise<number[]> {
+    const cacheKey = text.trim().toLowerCase();
+    const cached = this.queryCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     if (this.client) {
       try {
         const model = this.client.getGenerativeModel({ model: config.geminiEmbeddingModel });
         const result = await model.embedContent(text);
-        if (result && result.embedding && result.embedding.values) {
-          return result.embedding.values;
+        if (result && result.embedding && result.embedding.values && result.embedding.values.length > 0) {
+          const values = result.embedding.values;
+          this.dimensions = values.length;
+          if (this.queryCache.size >= GeminiEmbeddingProvider.MAX_CACHE) {
+            const oldestKey = this.queryCache.keys().next().value;
+            if (oldestKey !== undefined) this.queryCache.delete(oldestKey);
+          }
+          this.queryCache.set(cacheKey, values);
+          return values;
         }
       } catch (err: any) {
-        // Fallback silently to fast local term vector
+        console.warn(`[Embeddings] Gemini embedding (${config.geminiEmbeddingModel}) failed: ${err?.message}. Falling back to local term vector.`);
         return this.fallback.embedText(text);
       }
     }
@@ -106,9 +128,13 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
   }
 }
 
+let singletonEmbeddingProvider: IEmbeddingProvider | null = null;
+
 export function createEmbeddingProvider(): IEmbeddingProvider {
-  if (config.geminiApiKey) {
-    return new GeminiEmbeddingProvider();
+  if (!singletonEmbeddingProvider) {
+    singletonEmbeddingProvider = config.geminiApiKey
+      ? new GeminiEmbeddingProvider()
+      : new LocalEmbeddingProvider();
   }
-  return new LocalEmbeddingProvider();
+  return singletonEmbeddingProvider;
 }
