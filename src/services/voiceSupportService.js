@@ -105,10 +105,10 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
   const endpoint = `${BACKEND_URL}/api/voice-support/process`;
   console.log(`[VoiceSupportService] Submitting voice turn to: ${endpoint}`);
 
-  // 2. Read audio file to Base64 using expo-file-system
+  // 2. Read audio file to Base64 using expo-file-system/legacy
   let base64Audio = '';
   try {
-    const FileSystem = require('expo-file-system');
+    const FileSystem = require('expo-file-system/legacy');
     if (FileSystem && typeof FileSystem.readAsStringAsync === 'function') {
       base64Audio = await FileSystem.readAsStringAsync(audioUri, {
         encoding: FileSystem.EncodingType?.Base64 || 'base64',
@@ -118,10 +118,11 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
     console.warn('[VoiceSupportService] FileSystem base64 read warning:', fsErr?.message);
   }
 
-  // 3. Post as JSON with timeout & retry (eliminates FormDataPart issues)
+  // 3. Post as JSON with generous timeout and NO duplicate retries for stateful turn
   if (base64Audio) {
     const filename = audioUri.split('/').pop() || 'recording.m4a';
     const mimeType = filename.endsWith('.wav') ? 'audio/wav' : 'audio/m4a';
+    const t0 = Date.now();
 
     const response = await fetchWithRetry(
       endpoint,
@@ -140,8 +141,8 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
           clientUid,
         }),
       },
-      14000,
-      1
+      28000,
+      0
     );
 
     if (!response.ok) {
@@ -149,7 +150,11 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
       throw new Error(`Voice server responded with ${response.status}: ${errText}`);
     }
 
-    return await response.json();
+    const data = await response.json();
+    if (data && data.metrics) {
+      data.metrics.clientRoundTripMs = Date.now() - t0;
+    }
+    return data;
   }
 
   // 4. Fallback to multipart FormData with timeout & retry
@@ -213,6 +218,7 @@ export async function sendTextTurn(textQuery, language = 'kn-IN') {
   }
 
   const endpoint = `${BACKEND_URL}/api/voice-support/process`;
+  const t0 = Date.now();
   const response = await fetchWithRetry(
     endpoint,
     {
@@ -229,8 +235,8 @@ export async function sendTextTurn(textQuery, language = 'kn-IN') {
         clientUid,
       }),
     },
-    12000,
-    1
+    24000,
+    0
   );
 
   if (!response.ok) {
@@ -238,7 +244,11 @@ export async function sendTextTurn(textQuery, language = 'kn-IN') {
     throw new Error(`Voice server responded with ${response.status}: ${errText}`);
   }
 
-  return await response.json();
+  const data = await response.json();
+  if (data && data.metrics) {
+    data.metrics.clientRoundTripMs = Date.now() - t0;
+  }
+  return data;
 }
 
 /**

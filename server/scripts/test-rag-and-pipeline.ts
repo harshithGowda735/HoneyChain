@@ -1,0 +1,93 @@
+import assert from 'assert';
+import { retrieveRelevantChunks, clearRetrievalCache } from '../src/rag/retrieve';
+import { processVoiceSupportTurn } from '../src/pipeline';
+import { fetchBeekeeperContext } from '../src/services/userContext';
+
+async function runTests() {
+  console.log('======================================================');
+  console.log('🐝 HoneyChain Voice AI & RAG Integration Tests');
+  console.log('======================================================\n');
+
+  clearRetrievalCache();
+
+  // 1. RAG retrieval in English
+  const tEn0 = Date.now();
+  const enResults = await retrieveRelevantChunks('How should I troubleshoot my hive temperature sensor?');
+  const tEnCold = Date.now() - tEn0;
+  assert(enResults.length > 0, 'Expected English RAG query to return relevant chunks');
+  assert(
+    enResults[0].chunk.embedding && enResults[0].chunk.embedding.length === 3072,
+    `Expected 3072-dim Gemini embeddings, got ${enResults[0].chunk.embedding?.length}`
+  );
+  console.log(`✅ PASS: English RAG retrieved ${enResults.length} chunks in ${tEnCold}ms (top: ${enResults[0].chunk.id}, score=${enResults[0].score.toFixed(3)})`);
+
+  // 2. RAG cache hit latency
+  const tEnCache0 = Date.now();
+  const enCached = await retrieveRelevantChunks('How should I troubleshoot my hive temperature sensor?');
+  const tEnCache = Date.now() - tEnCache0;
+  assert.strictEqual(enCached.length, enResults.length);
+  console.log(`✅ PASS: English RAG cached hit took ${tEnCache}ms (vs ${tEnCold}ms cold)`);
+
+  // 3. RAG retrieval in Kannada
+  const knResults = await retrieveRelevantChunks('ಜೇನು ಪೆಟ್ಟಿಗೆಯ ತಾಪಮಾನ ಮತ್ತು ಆರೋಗ್ಯ ಹೇಗೆ ಕಾಪಾಡಬೇಕು?');
+  assert(knResults.length > 0, 'Expected Kannada RAG query to return relevant chunks');
+  console.log(`✅ PASS: Kannada RAG retrieved ${knResults.length} chunks (top: ${knResults[0].chunk.id}, score=${knResults[0].score.toFixed(3)})`);
+
+  // 4. RAG retrieval in Hindi
+  const hiResults = await retrieveRelevantChunks('शहद की कटाई और सरकारी योजना के बारे में बताएं');
+  assert(hiResults.length > 0, 'Expected Hindi RAG query to return relevant chunks');
+  console.log(`✅ PASS: Hindi RAG retrieved ${hiResults.length} chunks (top: ${hiResults[0].chunk.id}, score=${hiResults[0].score.toFixed(3)})`);
+
+  // 5. Security: anonymous / unauthenticated user must not receive private hive data
+  const anonCtx = await fetchBeekeeperContext('anonymous_beekeeper');
+  assert.strictEqual(anonCtx, null, 'Anonymous user must receive null beekeeperContext');
+  console.log('✅ PASS: Unauthenticated beekeeper context returns null (no unauthorized data)');
+
+  // 6. Empty/tiny audio buffer handling
+  const emptyAudioTurn = await processVoiceSupportTurn({
+    audioBuffer: Buffer.from('tiny'),
+    mimeType: 'audio/m4a',
+    language: 'en-IN',
+    uid: 'anonymous_beekeeper',
+  });
+  assert.strictEqual(emptyAudioTurn.success, true);
+  assert.strictEqual(emptyAudioTurn.transcript, '[unintelligible]');
+  assert(emptyAudioTurn.answerText.length > 0);
+  console.log(`✅ PASS: Tiny/empty audio gracefully returned [unintelligible] in ${emptyAudioTurn.metrics.totalLatencyMs}ms`);
+
+  // 7. End-to-end turn (RAG + Gemini 2.5 Flash + Edge Neural TTS) in English
+  const turnEn = await processVoiceSupportTurn({
+    textQuery: 'When should I harvest honey from my hive?',
+    language: 'en-IN',
+    uid: 'anonymous_beekeeper',
+  });
+  assert.strictEqual(turnEn.success, true);
+  assert(turnEn.answerText.length > 10, 'Expected non-empty grounded LLM answer');
+  assert(turnEn.citations.length > 0, 'Expected RAG citations in response');
+  assert(
+    (turnEn.audioBase64 && turnEn.audioBase64.length > 200) || turnEn.onDeviceFallback === true,
+    'Expected playable audioBase64 or explicit onDeviceFallback'
+  );
+  console.log(
+    `✅ PASS: E2E English turn (${turnEn.metrics.totalLatencyMs}ms | RAG=${turnEn.metrics.ragLatencyMs}ms, LLM=${turnEn.metrics.llmLatencyMs}ms, TTS=${turnEn.metrics.ttsLatencyMs}ms, audio=${turnEn.audioBase64?.length || 0} b64 chars)`
+  );
+
+  // 8. End-to-end turn in Kannada
+  const turnKn = await processVoiceSupportTurn({
+    textQuery: 'ಸರ್ಕಾರದ ಜೇನು ಸಾಕಣೆ ಸಬ್ಸಿಡಿ ಯೋಜನೆಗಳ ಬಗ್ಗೆ ತಿಳಿಸಿ',
+    language: 'kn-IN',
+    uid: 'anonymous_beekeeper',
+  });
+  assert.strictEqual(turnKn.success, true);
+  assert(turnKn.answerText.length > 5);
+  console.log(
+    `✅ PASS: E2E Kannada turn (${turnKn.metrics.totalLatencyMs}ms | RAG=${turnKn.metrics.ragLatencyMs}ms, LLM=${turnKn.metrics.llmLatencyMs}ms, TTS=${turnKn.metrics.ttsLatencyMs}ms)`
+  );
+
+  console.log('\n🎉 All Voice AI & RAG integration checks passed!');
+}
+
+runTests().catch((err) => {
+  console.error('❌ Test failed:', err);
+  process.exit(1);
+});

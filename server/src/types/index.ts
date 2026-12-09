@@ -25,11 +25,19 @@ export interface HiveSummary {
   id: string;
   name: string;
   status: string;
+  species?: string;
+  location?: string;
+  framesCount?: number | null;
   weight?: number | null;
   temperature?: number | null;
   humidity?: number | null;
+  battery?: number | null;
   sensorDeviceId?: string | null;
   sensorStatus?: string;
+  lastInspected?: string | null;
+  lastCleaned?: string | null;
+  isInspectionDue?: boolean;
+  latestReadingTimestamp?: string | null;
   updatedAt?: string;
 }
 
@@ -49,6 +57,7 @@ export interface BeekeeperContext {
     quantity: number;
     harvestDate?: string;
   }>;
+  dataSource?: 'firestore_admin' | 'firestore_rest' | 'unavailable';
 }
 
 export interface LLMAnswer {
