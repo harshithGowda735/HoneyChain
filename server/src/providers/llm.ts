@@ -37,7 +37,19 @@ export class GeminiLLMProvider implements ILLMProvider {
       throw new Error('Gemini API key not configured for LLM answering. Add GEMINI_API_KEY in server/.env.');
     }
 
-    const model = this.client.getGenerativeModel({ model: config.geminiModel });
+    const generationConfig: Record<string, any> = {
+      temperature: 0.25,
+      maxOutputTokens: 220,
+    };
+    if (config.geminiModel.includes('2.5')) {
+      // Disable Gemini 2.5 thinking tokens so voice responses return in ~1s instead of 7-12s
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    const model = this.client.getGenerativeModel({
+      model: config.geminiModel,
+      generationConfig: generationConfig as any,
+    });
 
     // Format Knowledge context
     const knowledgeText = retrievedKnowledge.length > 0
@@ -91,7 +103,7 @@ LANGUAGE REQUIREMENT:
 - If English, respond in simple, natural Indian English.
 
 SPOKEN-STYLE RULES (CRITICAL FOR VOICE PLAYBACK):
-1. Be concise and actionable (2 to 4 short sentences maximum). Avoid generic chatbot greetings or filler.
+1. Be concise and actionable (2 to 3 crisp sentences, under 55 words total). Avoid generic chatbot greetings or filler.
 2. DO NOT use ANY markdown formatting (NO *, #, _, \`, •, -, or numbered lists).
 3. DO NOT include URLs or citation IDs inside the spoken answer.
 4. Clearly distinguish observed facts/readings from your recommended next step.

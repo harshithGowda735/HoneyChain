@@ -121,8 +121,10 @@ export function TalkToHoneyChain({ visible, onClose }) {
   const recordStartTimeRef = useRef(0);
   const isPressHeldRef = useRef(false);
   const isBusyRef = useRef(false);
+  const greetingReqIdRef = useRef(0);
 
   const cleanupAudio = useCallback(async () => {
+    greetingReqIdRef.current += 1;
     isPressHeldRef.current = false;
     clearInterval(recordTimerRef.current);
     clearTimeout(maxRecordTimerRef.current);
@@ -150,11 +152,13 @@ export function TalkToHoneyChain({ visible, onClose }) {
    */
   const playGreetingAudio = useCallback(async (greeting, lang) => {
     if (!greeting) return;
+    const reqId = ++greetingReqIdRef.current;
     setIsPlayingGreeting(true);
 
     try {
       // 1. Try fetching high-quality neural Edge TTS audio from backend
       const ttsRes = await synthesizeSpeech(greeting, lang);
+      if (reqId !== greetingReqIdRef.current) return;
       if (ttsRes && ttsRes.audioBase64) {
         await playAudioResponse(ttsRes.audioBase64, greeting, {
           language: lang,
@@ -165,6 +169,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
       }
     } catch (_) {}
 
+    if (reqId !== greetingReqIdRef.current) return;
     // 2. Fallback to on-device speech
     const spoke = speakSafe(greeting, {
       language: lang,
@@ -174,7 +179,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
     if (!spoke) setIsPlayingGreeting(false);
   }, []);
 
-  // When modal becomes visible: set greeting, play greeting voice, and verify server
+  // When modal becomes visible: set greeting, play greeting voice once, and verify server
   useEffect(() => {
     if (visible) {
       const initialGreeting = getTimeBasedGreeting(beekeeperName, selectedLanguage);
@@ -199,12 +204,14 @@ export function TalkToHoneyChain({ visible, onClose }) {
     } else {
       cleanupAudio();
     }
-  }, [visible, beekeeperName, selectedLanguage, playGreetingAudio, cleanupAudio]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   /**
    * BARGE-IN HANDLER: Stops any currently active speech playback
    */
   const stopPlayback = () => {
+    greetingReqIdRef.current += 1;
     stopAudioPlayback();
     setIsPlayingGreeting(false);
     if (assistantState === 'speaking') {

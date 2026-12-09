@@ -217,7 +217,7 @@ export async function playAudioResponse(audioBase64, fallbackText, options = {})
     const player = expoAudioMod.createAudioPlayer(fileUri);
     activeAudioPlayer = player;
 
-    const approxDurationSec = Math.max(4, Math.min(45, Math.round(audioBase64.length / 4000)));
+    const approxDurationSec = Math.max(3, Math.min(35, Math.round(audioBase64.length / 8000)));
     let completed = false;
     const finishPlayback = () => {
       if (completed) return;
