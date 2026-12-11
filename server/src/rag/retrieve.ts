@@ -52,28 +52,66 @@ export async function loadKnowledgeIndex(): Promise<KnowledgeChunk[]> {
   }
 }
 
-export async function retrieveRelevantChunks(
+export interface RetrievalDiagnostics {
+  results: RetrievalResult[];
+  embeddingLatencyMs: number;
+  vectorSearchLatencyMs: number;
+  embeddingProvider: string;
+  embeddingDimensions: number;
+  cacheHit: boolean;
+}
+
+export async function retrieveRelevantChunksWithDiagnostics(
   query: string,
   topK = config.topKRetrieval
-): Promise<RetrievalResult[]> {
+): Promise<RetrievalDiagnostics> {
   const normalizedQuery = query.trim();
-  if (!normalizedQuery) return [];
+  if (!normalizedQuery) {
+    return {
+      results: [],
+      embeddingLatencyMs: 0,
+      vectorSearchLatencyMs: 0,
+      embeddingProvider: 'none',
+      embeddingDimensions: 0,
+      cacheHit: false,
+    };
+  }
 
   const cacheKey = `${normalizedQuery.toLowerCase()}::${topK}`;
   const cached = retrievalCache.get(cacheKey);
   if (cached) {
-    return cached;
+    console.log(
+      `[RAG Diagnostic] queryChars=${normalizedQuery.length} | cacheHit=true | chunks=${cached.length} | topScores=[${cached.map((r) => r.score.toFixed(3)).join(', ')}]`
+    );
+    return {
+      results: cached,
+      embeddingLatencyMs: 0,
+      vectorSearchLatencyMs: 0,
+      embeddingProvider: 'cache',
+      embeddingDimensions: cached[0]?.chunk.embedding?.length || 0,
+      cacheHit: true,
+    };
   }
 
   const index = await loadKnowledgeIndex();
   if (index.length === 0) {
-    return [];
+    console.warn('[RAG Diagnostic] Knowledge index is empty (0 chunks).');
+    return {
+      results: [],
+      embeddingLatencyMs: 0,
+      vectorSearchLatencyMs: 0,
+      embeddingProvider: 'none',
+      embeddingDimensions: 0,
+      cacheHit: false,
+    };
   }
 
   const embeddingProvider = createEmbeddingProvider();
+  const embedStart = Date.now();
   const queryEmbedding = await embeddingProvider.embedText(normalizedQuery);
+  const embeddingLatencyMs = Date.now() - embedStart;
 
-  // If dimension mismatch occurred dynamically (e.g., Gemini fallback to 256-dim), still compute safely
+  const searchStart = Date.now();
   const scored: RetrievalResult[] = [];
   for (const chunk of index) {
     if (chunk.embedding && chunk.embedding.length === queryEmbedding.length && chunk.embedding.length > 0) {
@@ -88,6 +126,7 @@ export async function retrieveRelevantChunks(
   // Filter out completely irrelevant noise
   const minThreshold = queryEmbedding.length > 512 ? 0.30 : 0.05;
   const topResults = scored.filter((r) => r.score >= minThreshold).slice(0, topK);
+  const vectorSearchLatencyMs = Date.now() - searchStart;
 
   if (retrievalCache.size >= MAX_RETRIEVAL_CACHE) {
     const oldest = retrievalCache.keys().next().value;
@@ -95,5 +134,24 @@ export async function retrieveRelevantChunks(
   }
   retrievalCache.set(cacheKey, topResults);
 
-  return topResults;
+  console.log(
+    `[RAG Diagnostic] queryChars=${normalizedQuery.length} | provider=${embeddingProvider.name} | dim=${queryEmbedding.length} | embedMs=${embeddingLatencyMs} | searchMs=${vectorSearchLatencyMs} | chunks=${topResults.length} | topScores=[${topResults.map((r) => r.score.toFixed(3)).join(', ')}]`
+  );
+
+  return {
+    results: topResults,
+    embeddingLatencyMs,
+    vectorSearchLatencyMs,
+    embeddingProvider: embeddingProvider.name,
+    embeddingDimensions: queryEmbedding.length,
+    cacheHit: false,
+  };
+}
+
+export async function retrieveRelevantChunks(
+  query: string,
+  topK = config.topKRetrieval
+): Promise<RetrievalResult[]> {
+  const diag = await retrieveRelevantChunksWithDiagnostics(query, topK);
+  return diag.results;
 }

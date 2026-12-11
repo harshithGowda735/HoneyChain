@@ -196,6 +196,7 @@ export async function playAudioResponse(audioBase64, fallbackText, options = {})
   }
 
   try {
+    const playbackStartT0 = Date.now();
     const fsMod = getLegacyFileSystem();
     if (!fsMod || !fsMod.cacheDirectory) {
       throw new Error('FileSystem cache directory unavailable');
@@ -219,6 +220,7 @@ export async function playAudioResponse(audioBase64, fallbackText, options = {})
 
     const approxDurationSec = Math.max(3, Math.min(35, Math.round(audioBase64.length / 8000)));
     let completed = false;
+    let hasLoaded = false;
     const finishPlayback = () => {
       if (completed) return;
       completed = true;
@@ -228,7 +230,11 @@ export async function playAudioResponse(audioBase64, fallbackText, options = {})
 
     if (player.addListener && typeof player.addListener === 'function') {
       activePlayerSubscription = player.addListener('playbackStatusUpdate', (status) => {
-        if (status && (status.didJustFinish || status.isLoaded === false)) {
+        if (!status) return;
+        if (status.isLoaded) {
+          hasLoaded = true;
+        }
+        if (status.didJustFinish || (hasLoaded && status.isLoaded === false)) {
           finishPlayback();
         }
       });
@@ -239,7 +245,11 @@ export async function playAudioResponse(audioBase64, fallbackText, options = {})
     }, (approxDurationSec + 2) * 1000);
 
     player.play();
-    console.log(`[NativeAudioBridge] Playing audio response via expo-audio (~${approxDurationSec}s)...`);
+    const playbackStartupMs = Date.now() - playbackStartT0;
+    if (typeof options.onPlaybackStarted === 'function') {
+      options.onPlaybackStarted(playbackStartupMs);
+    }
+    console.log(`[NativeAudioBridge] Playing audio response via expo-audio (~${approxDurationSec}s, startup=${playbackStartupMs}ms)...`);
   } catch (playErr) {
     console.warn(`[NativeAudioBridge] Audio playback notice (${playErr?.message}). Falling back to expo-speech.`);
     stopAudioPlayback();

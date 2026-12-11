@@ -1,7 +1,7 @@
 import { createSTTProvider } from './providers/stt';
 import { createLLMProvider } from './providers/llm';
 import { createTTSProvider } from './providers/tts';
-import { retrieveRelevantChunks } from './rag/retrieve';
+import { retrieveRelevantChunksWithDiagnostics, RetrievalDiagnostics } from './rag/retrieve';
 import { fetchBeekeeperContext } from './services/userContext';
 import { logVoiceTurn } from './services/supportLogger';
 import { SupportedLanguage, VoiceSupportResponse, VoiceTurnMetrics } from './types';
@@ -26,6 +26,8 @@ export async function processVoiceSupportTurn({
     sttLatencyMs: 0,
     userContextLatencyMs: 0,
     ragLatencyMs: 0,
+    embeddingLatencyMs: 0,
+    vectorSearchLatencyMs: 0,
     llmLatencyMs: 0,
     ttsLatencyMs: 0,
     totalLatencyMs: 0,
@@ -96,20 +98,32 @@ export async function processVoiceSupportTurn({
   const ctxStart = Date.now();
   const ragStart = Date.now();
 
-  const [beekeeperContext, relevantChunks] = await Promise.all([
+  const [beekeeperContext, ragDiag] = await Promise.all([
     fetchBeekeeperContext(uid, idToken).catch((err) => {
       console.warn(`[Pipeline] Context fetch non-fatal notice: ${err.message}`);
       return null;
     }),
-    retrieveRelevantChunks(transcript).catch((err) => {
+    retrieveRelevantChunksWithDiagnostics(transcript).catch((err): RetrievalDiagnostics => {
       console.warn(`[Pipeline] RAG retrieval non-fatal notice: ${err.message}`);
-      return [];
+      return {
+        results: [],
+        embeddingLatencyMs: 0,
+        vectorSearchLatencyMs: 0,
+        embeddingProvider: 'error',
+        embeddingDimensions: 0,
+        cacheHit: false,
+      };
     }),
   ]);
 
+  const relevantChunks = ragDiag.results;
   metrics.userContextLatencyMs = Date.now() - ctxStart;
   metrics.ragLatencyMs = Date.now() - ragStart;
-  console.log(`[Pipeline] Context fetched (${metrics.userContextLatencyMs}ms) & RAG retrieved ${relevantChunks.length} chunks (${metrics.ragLatencyMs}ms)`);
+  metrics.embeddingLatencyMs = ragDiag.embeddingLatencyMs;
+  metrics.vectorSearchLatencyMs = ragDiag.vectorSearchLatencyMs;
+  console.log(
+    `[Pipeline] Context fetched (${metrics.userContextLatencyMs}ms, hives=${beekeeperContext?.hivesCount ?? 0}, source=${beekeeperContext?.dataSource || 'none'}) & RAG retrieved ${relevantChunks.length} chunks (${metrics.ragLatencyMs}ms, embed=${metrics.embeddingLatencyMs}ms, search=${metrics.vectorSearchLatencyMs}ms)`
+  );
 
   // 3. Grounded LLM Answering in the Detected Language
   const llmStart = Date.now();
