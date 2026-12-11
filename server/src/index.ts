@@ -1,6 +1,7 @@
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import multer from 'multer';
+import rateLimit from 'express-rate-limit';
 import { config, validateStartupConfig } from './config';
 import { verifyAuthToken } from './services/firebase';
 import { processVoiceSupportTurn } from './pipeline';
@@ -8,19 +9,42 @@ import { createTTSProvider } from './providers/tts';
 import { recordSupportCallback } from './services/supportLogger';
 import { loadKnowledgeIndex } from './rag/retrieve';
 import { SupportedLanguage } from './types';
+import {
+  anchorBatchOnChain,
+  getBlockchainStatus,
+  verifyBatchOnChain,
+} from './services/blockchainAnchor';
+import {
+  validateDeviceApiKey,
+  processTelemetryIngestion,
+  TelemetryValidationError,
+  DeviceNotFoundError,
+  DuplicateReadingError,
+  OutOfOrderReadingError,
+  AmbiguousDeviceMappingError,
+} from './services/telemetryIngest';
 
 // Fail loudly at startup if required keys are missing (unless ALLOW_MOCK=true)
 validateStartupConfig();
 
-const app = express();
+export const app = express();
 const upload = multer({
   limits: { fileSize: config.maxAudioSizeBytes },
   storage: multer.memoryStorage(),
 });
 
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: 'Too many requests, please try again shortly.' },
+});
+
 app.use(cors());
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+app.use('/api/', apiLimiter);
 
 // 1. Healthcheck Endpoints (/health and /api/health)
 const handleHealth = async (_req: Request, res: Response): Promise<void> => {
@@ -162,6 +186,161 @@ app.post(
   }
 );
 
+// 5. Blockchain Provenance Endpoints
+app.get('/api/blockchain/status', async (_req: Request, res: Response): Promise<void> => {
+  const status = await getBlockchainStatus();
+  res.json(status);
+});
+
+app.post(
+  '/api/blockchain/anchor',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.substring(7) : '';
+      const token = bearerToken || (req.body.token as string) || '';
+
+      if (!token) {
+        res.status(401).json({
+          success: false,
+          error: 'Authentication required to anchor a honey batch on-chain.',
+        });
+        return;
+      }
+
+      try {
+        await verifyAuthToken(token);
+      } catch (authErr: any) {
+        res.status(401).json({
+          success: false,
+          error: `Invalid authentication token: ${authErr?.message || 'unauthorized'}`,
+        });
+        return;
+      }
+
+      const {
+        batchCode,
+        honeyType,
+        harvestDate,
+        quantity,
+        unit,
+        hiveId,
+        originApiary,
+        originLocation,
+      } = req.body || {};
+
+      if (!batchCode || !honeyType || !harvestDate || quantity === undefined) {
+        res.status(400).json({
+          success: false,
+          error: 'Missing required provenance fields: batchCode, honeyType, harvestDate, quantity.',
+        });
+        return;
+      }
+
+      const result = await anchorBatchOnChain({
+        batchCode,
+        honeyType,
+        harvestDate,
+        quantity,
+        unit,
+        hiveId,
+        originApiary,
+        originLocation,
+      });
+
+      const httpStatus = result.status === 'failed' ? 502 : result.status === 'mismatch' ? 409 : 200;
+      res.status(httpStatus).json({ success: result.status === 'anchored', ...result });
+    } catch (err: any) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/blockchain/verify',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const {
+        batchCode,
+        honeyType,
+        harvestDate,
+        quantity,
+        unit,
+        hiveId,
+        originApiary,
+        originLocation,
+      } = req.body || {};
+
+      if (!batchCode || typeof batchCode !== 'string') {
+        res.status(400).json({
+          success: false,
+          status: 'verification_unavailable',
+          error: 'batchCode is required for provenance verification.',
+        });
+        return;
+      }
+
+      const result = await verifyBatchOnChain({
+        batchCode,
+        honeyType: honeyType || '',
+        harvestDate: harvestDate || '',
+        quantity: quantity ?? 0,
+        unit,
+        hiveId,
+        originApiary,
+        originLocation,
+      });
+
+      res.json({ success: result.verified, ...result });
+    } catch (err: any) {
+      next(err);
+    }
+  }
+);
+
+// 6. Secure ESP32 Hardware Telemetry Ingestion Endpoint
+app.post(
+  '/api/telemetry/reading',
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const deviceKey = (req.header('X-Device-Key') || req.header('x-device-key'))?.trim();
+      if (!validateDeviceApiKey(deviceKey)) {
+        res.status(401).json({
+          success: false,
+          error: 'Unauthorized hardware device: missing or invalid X-Device-Key.',
+        });
+        return;
+      }
+
+      const result = await processTelemetryIngestion(req.body);
+      res.status(201).json(result);
+    } catch (err: any) {
+      if (err instanceof TelemetryValidationError) {
+        res.status(400).json({ success: false, error: err.message });
+        return;
+      }
+      if (err instanceof DeviceNotFoundError) {
+        res.status(404).json({ success: false, error: err.message });
+        return;
+      }
+      if (err instanceof DuplicateReadingError || err instanceof AmbiguousDeviceMappingError) {
+        res.status(409).json({ success: false, error: err.message });
+        return;
+      }
+      if (err instanceof OutOfOrderReadingError) {
+        res.status(422).json({ success: false, error: err.message });
+        return;
+      }
+
+      console.error('[Telemetry Ingest Error]', err?.message || err);
+      res.status(500).json({
+        success: false,
+        error: 'Internal server error while processing telemetry reading.',
+      });
+    }
+  }
+);
+
 // Global Error Handler
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   console.error('[API Server Error]', err?.message || err);
@@ -172,14 +351,17 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 // Start listening
-const server = app.listen(config.port, async () => {
-  console.log(`🐝 HoneyChain Voice Assistant Backend listening on port ${config.port}`);
-  try {
-    const index = await loadKnowledgeIndex();
-    console.log(`📚 RAG Knowledge Base ready: ${index.length} chunks indexed.`);
-  } catch (err: any) {
-    console.warn('⚠️ Could not load RAG index on startup:', err.message);
-  }
-});
+let server: ReturnType<typeof app.listen> | undefined;
+if (require.main === module) {
+  server = app.listen(config.port, async () => {
+    console.log(`🐝 HoneyChain Backend listening on port ${config.port}`);
+    try {
+      const index = await loadKnowledgeIndex();
+      console.log(`📚 RAG Knowledge Base ready: ${index.length} chunks indexed.`);
+    } catch (err: any) {
+      console.warn('⚠️ Could not load RAG index on startup:', err.message);
+    }
+  });
+}
 
-export { app, server };
+export { server };

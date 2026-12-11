@@ -13,6 +13,7 @@ import colors from '../../constants/colors';
 import { spacing, borderRadius, typography, shadows } from '../../constants/layout';
 import AppButton from '../common/AppButton';
 import { getPublicBatchVerification } from '../../services/batchService';
+import { verifyBatchProvenance, VERIFICATION_STATES } from '../../services/blockchainService';
 import { formatDate } from '../../utils/formatDate';
 import { useLanguage } from '../../context/LanguageContext';
 import { detectCurrentLocation } from '../../services/locationService';
@@ -21,19 +22,20 @@ export function PublicVerificationModal({ visible, batchCode, fallbackBatch = nu
   const { t } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [verifiedBatch, setVerifiedBatch] = useState(null);
+  const [chainVerification, setChainVerification] = useState(null);
   const [error, setError] = useState(null);
   const [customerLocation, setCustomerLocation] = useState(null);
   const [detectingLocation, setDetectingLocation] = useState(false);
 
   useEffect(() => {
     if (!visible || !batchCode) {
-      setVerifiedBatch(null);
-      setError(null);
       return;
     }
 
     let isMounted = true;
     const fetchVerification = async () => {
+      setVerifiedBatch(null);
+      setChainVerification(null);
       setLoading(true);
       setError(null);
       setDetectingLocation(true);
@@ -50,28 +52,36 @@ export function PublicVerificationModal({ visible, batchCode, fallbackBatch = nu
 
       try {
         const publicData = await getPublicBatchVerification(batchCode);
-        if (isMounted) {
-          if (publicData) {
-            setVerifiedBatch(publicData);
-          } else if (fallbackBatch && (fallbackBatch.batchCode === batchCode || fallbackBatch.id === batchCode)) {
-            // Graceful fallback from active session
-            setVerifiedBatch({
-              batchCode: fallbackBatch.batchCode || batchCode,
-              honeyType: fallbackBatch.honeyType || 'Verified Pure Honey',
-              harvestDate: fallbackBatch.harvestDate,
-              quantity: fallbackBatch.quantity,
-              unit: fallbackBatch.unit || 'kg',
-              originApiary: fallbackBatch.apiaryName || 'Verified Apiary Facility',
-              originLocation: fallbackBatch.originLocation || 'Verified Apiary Yard',
-              sourceHives: fallbackBatch.sourceHiveNames || [fallbackBatch.hiveName || 'Verified Colony'],
-              status: fallbackBatch.status || 'Harvested',
-              verified: true,
-              verificationUrl: fallbackBatch.verificationUrl || `https://honeychain.app/verify/${batchCode}`,
-              blockchainStatus: 'off_chain_registry',
-            });
-          } else {
-            setVerifiedBatch(null);
+        let resolvedBatch = null;
+        if (publicData) {
+          resolvedBatch = publicData;
+        } else if (fallbackBatch && (fallbackBatch.batchCode === batchCode || fallbackBatch.id === batchCode)) {
+          resolvedBatch = {
+            batchCode: fallbackBatch.batchCode || batchCode,
+            honeyType: fallbackBatch.honeyType || 'Verified Pure Honey',
+            harvestDate: fallbackBatch.harvestDate,
+            quantity: fallbackBatch.quantity,
+            unit: fallbackBatch.unit || 'kg',
+            hiveId: fallbackBatch.hiveId || '',
+            originApiary: fallbackBatch.apiaryName || 'Verified Apiary Facility',
+            originLocation: fallbackBatch.originLocation || 'Verified Apiary Yard',
+            sourceHives: fallbackBatch.sourceHiveNames || [fallbackBatch.hiveName || 'Verified Colony'],
+            status: fallbackBatch.status || 'Harvested',
+            verified: true,
+            verificationUrl: fallbackBatch.verificationUrl || `https://honeychain.app/verify/${batchCode}`,
+            blockchainStatus: fallbackBatch.blockchainStatus || 'not_anchored',
+          };
+        }
+
+        if (resolvedBatch) {
+          const chainRes = await verifyBatchProvenance(resolvedBatch);
+          if (isMounted) {
+            setVerifiedBatch(resolvedBatch);
+            setChainVerification(chainRes);
           }
+        } else if (isMounted) {
+          setVerifiedBatch(null);
+          setChainVerification(null);
         }
       } catch (err) {
         if (isMounted) {
@@ -119,14 +129,42 @@ export function PublicVerificationModal({ visible, batchCode, fallbackBatch = nu
             </View>
           ) : verifiedBatch ? (
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollBody}>
-              {/* Authenticated Shield Badge */}
+              {/* Authenticated Shield Banner */}
               <View style={styles.verifiedBanner}>
                 <View style={styles.shieldCircle}>
-                  <Ionicons name="shield-checkmark" size={30} color={colors.primary} />
+                  <Ionicons
+                    name={
+                      chainVerification?.status === VERIFICATION_STATES.MISMATCH
+                        ? 'warning'
+                        : chainVerification?.status === VERIFICATION_STATES.VERIFIED
+                        ? 'shield-checkmark'
+                        : 'document-text-outline'
+                    }
+                    size={30}
+                    color={
+                      chainVerification?.status === VERIFICATION_STATES.MISMATCH
+                        ? colors.status.critical.text
+                        : colors.primary
+                    }
+                  />
                 </View>
-                <Text style={styles.verifiedTitle}>Traceability Record Verified</Text>
+                <Text style={styles.verifiedTitle}>
+                  {chainVerification?.status === VERIFICATION_STATES.VERIFIED
+                    ? 'On-Chain Provenance Verified'
+                    : chainVerification?.status === VERIFICATION_STATES.MISMATCH
+                    ? 'Integrity Mismatch Detected'
+                    : chainVerification?.status === VERIFICATION_STATES.ANCHOR_NOT_FOUND
+                    ? 'Off-Chain Record (Unanchored)'
+                    : 'Registry Record Loaded'}
+                </Text>
                 <Text style={styles.verifiedSub}>
-                  Colony source and harvest chain authenticated in HoneyChain registry.
+                  {chainVerification?.status === VERIFICATION_STATES.VERIFIED
+                    ? 'Recomputed SHA-256 digest matches the immutable smart contract anchor.'
+                    : chainVerification?.status === VERIFICATION_STATES.MISMATCH
+                    ? 'WARNING: Stored metadata does not match the on-chain SHA-256 provenance digest.'
+                    : chainVerification?.status === VERIFICATION_STATES.ANCHOR_NOT_FOUND
+                    ? 'Record exists in Firestore registry, but no on-chain anchor was found.'
+                    : 'Blockchain RPC unavailable; showing unverified off-chain registry fields.'}
                 </Text>
               </View>
 
@@ -183,12 +221,34 @@ export function PublicVerificationModal({ visible, batchCode, fallbackBatch = nu
                   </View>
                 </View>
 
-                {/* Blockchain Status (Honest declaration) */}
+                {/* Blockchain Status (Real On-Chain Verification Result) */}
                 <View style={[styles.cardRow, { borderBottomWidth: 0 }]}>
-                  <Text style={styles.label}>Registry Status</Text>
+                  <Text style={styles.label}>Blockchain Status</Text>
                   <View style={styles.blockchainPill}>
-                    <Ionicons name="document-text-outline" size={13} color={colors.primaryMuted} />
-                    <Text style={styles.blockchainText}>Certified Off-Chain Record</Text>
+                    <Ionicons
+                      name={
+                        chainVerification?.status === VERIFICATION_STATES.VERIFIED
+                          ? 'shield-checkmark-outline'
+                          : chainVerification?.status === VERIFICATION_STATES.MISMATCH
+                          ? 'alert-circle-outline'
+                          : 'document-text-outline'
+                      }
+                      size={13}
+                      color={
+                        chainVerification?.status === VERIFICATION_STATES.MISMATCH
+                          ? colors.status.critical.text
+                          : colors.primaryMuted
+                      }
+                    />
+                    <Text style={styles.blockchainText}>
+                      {chainVerification?.status === VERIFICATION_STATES.VERIFIED
+                        ? `Verified (Chain ${chainVerification.chainId || 'EVM'})`
+                        : chainVerification?.status === VERIFICATION_STATES.MISMATCH
+                        ? 'Data Modified / Mismatch'
+                        : chainVerification?.status === VERIFICATION_STATES.ANCHOR_NOT_FOUND
+                        ? 'Anchor Not Found'
+                        : 'Verification Unavailable'}
+                    </Text>
                   </View>
                 </View>
               </View>

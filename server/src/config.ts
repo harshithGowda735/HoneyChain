@@ -45,6 +45,12 @@ export const config = {
   maxAudioSizeBytes: 15 * 1024 * 1024, // 15MB
   topKRetrieval: 4,
   allowMock: process.env.ALLOW_MOCK === 'true',
+  esp32ApiKey: process.env.ESP32_API_KEY || '',
+  blockchainRpcUrl: process.env.BLOCKCHAIN_RPC_URL || '',
+  blockchainPrivateKey: process.env.BLOCKCHAIN_PRIVATE_KEY || '',
+  blockchainContractAddress: process.env.BLOCKCHAIN_CONTRACT_ADDRESS || '',
+  blockchainChainId: parseInt(process.env.BLOCKCHAIN_CHAIN_ID || '31337', 10),
+  blockchainNetworkName: process.env.BLOCKCHAIN_NETWORK_NAME || 'Local Hardhat EVM',
 };
 
 export function validateStartupConfig(): void {
