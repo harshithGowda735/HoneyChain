@@ -107,6 +107,7 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
 
   // 2. Read audio file to Base64 using expo-file-system/legacy
   let base64Audio = '';
+  const readStart = Date.now();
   try {
     const FileSystem = require('expo-file-system/legacy');
     if (FileSystem && typeof FileSystem.readAsStringAsync === 'function') {
@@ -117,6 +118,7 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
   } catch (fsErr) {
     console.warn('[VoiceSupportService] FileSystem base64 read warning:', fsErr?.message);
   }
+  const audioReadMs = Date.now() - readStart;
 
   // 3. Post as JSON with generous timeout and NO duplicate retries for stateful turn
   if (base64Audio) {
@@ -152,6 +154,7 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
 
     const data = await response.json();
     if (data && data.metrics) {
+      data.metrics.audioReadMs = audioReadMs;
       data.metrics.clientRoundTripMs = Date.now() - t0;
     }
     return data;

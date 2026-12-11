@@ -81,6 +81,8 @@ export interface VoiceTurnMetrics {
   sttLatencyMs: number;
   userContextLatencyMs: number;
   ragLatencyMs: number;
+  embeddingLatencyMs?: number;
+  vectorSearchLatencyMs?: number;
   llmLatencyMs: number;
   ttsLatencyMs: number;
   totalLatencyMs: number;
