@@ -149,9 +149,6 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
         )}
         <View style={{ flex: 1 }}>
           <Text style={styles.pageTitle}>{t('tabSchemes', 'Government Schemes')}</Text>
-          <Text style={styles.pageSubtitle}>
-            Subsidies, grants & equipment support for beekeepers
-          </Text>
         </View>
       </View>
 
@@ -174,10 +171,7 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.autoLocationTitle}>
-              {userState} & Central Government Schemes
-            </Text>
-            <Text style={styles.autoLocationSub}>
-              Automatically filtered for your registered farm location
+              {userState} & Central Schemes
             </Text>
           </View>
         </View>

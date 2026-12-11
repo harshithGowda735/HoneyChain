@@ -236,12 +236,12 @@ export function HomePage({
       <View style={styles.statsRow}>
         <AppCard
           elevation="card"
-          style={styles.statCard}
+          style={[styles.statCard, styles.statCardSage]}
           onPress={() => onNavigateToTab && onNavigateToTab('apiary')}
         >
           <View style={styles.statHeaderRow}>
-            <View style={styles.statIconBox}>
-              <Ionicons name="grid" size={18} color={colors.primaryDark} />
+            <View style={[styles.statIconBox, { backgroundColor: '#D4E6C9' }]}>
+              <Ionicons name="grid" size={18} color={colors.sageDark} />
             </View>
             <View style={styles.statusPillsRow}>
               <View style={styles.healthyPill}>
@@ -265,11 +265,11 @@ export function HomePage({
 
         <AppCard
           elevation="card"
-          style={styles.statCard}
+          style={[styles.statCard, styles.statCardGold]}
           onPress={() => onNavigateToTab && onNavigateToTab('apiary')}
         >
           <View style={styles.statHeaderRow}>
-            <View style={[styles.statIconBox, { backgroundColor: colors.accentSoft }]}>
+            <View style={[styles.statIconBox, { backgroundColor: '#FFE8A3' }]}>
               <Ionicons name="cube" size={18} color={colors.primaryDark} />
             </View>
             <View style={styles.trendPill}>
@@ -285,45 +285,6 @@ export function HomePage({
             {stats?.activeBatchesCount || 0} certified lots recorded
           </Text>
         </AppCard>
-      </View>
-
-      {/* 4. Quick Actions Row for Beekeepers */}
-      <View style={styles.quickActionsContainer}>
-        <TouchableOpacity
-          style={styles.quickActionItem}
-          activeOpacity={0.8}
-          onPress={() => {
-            if (onOpenRecordHarvest) onOpenRecordHarvest();
-            else if (onNavigateToTab) onNavigateToTab('apiary');
-          }}
-        >
-          <View style={[styles.quickActionIconCircle, { backgroundColor: colors.accentSoft }]}>
-            <Ionicons name="add" size={20} color={colors.primaryDark} />
-          </View>
-          <Text style={styles.quickActionLabel}>Log Harvest</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.quickActionItem}
-          activeOpacity={0.8}
-          onPress={() => onNavigateToTab && onNavigateToTab('apiary')}
-        >
-          <View style={[styles.quickActionIconCircle, { backgroundColor: colors.sageLight }]}>
-            <Ionicons name="clipboard" size={18} color={colors.sage} />
-          </View>
-          <Text style={styles.quickActionLabel}>Inspect Hive</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.quickActionItem}
-          activeOpacity={0.8}
-          onPress={() => onNavigateToTab && onNavigateToTab('apiary')}
-        >
-          <View style={[styles.quickActionIconCircle, { backgroundColor: colors.backgroundSecondary }]}>
-            <Ionicons name="cube-outline" size={18} color={colors.primaryDark} />
-          </View>
-          <Text style={styles.quickActionLabel}>Add Colony</Text>
-        </TouchableOpacity>
       </View>
 
       {/* 5. Harvest Inspection Suggestion for Specific Hive Box */}
@@ -584,14 +545,14 @@ const styles = StyleSheet.create({
   profileAvatarPlaceholder: {
     width: '100%',
     height: '100%',
-    backgroundColor: colors.accentSoft,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   profileAvatarInitials: {
     fontSize: typography.size.sm,
     fontWeight: typography.weight.bold,
-    color: colors.primaryDark,
+    color: '#FFFDF7',
   },
   errorAlert: {
     flexDirection: 'row',
@@ -792,6 +753,14 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: spacing.md,
   },
+  statCardSage: {
+    backgroundColor: '#EBF4E5',
+    borderColor: '#C5DAB8',
+  },
+  statCardGold: {
+    backgroundColor: '#FFF3CC',
+    borderColor: colors.softAmber,
+  },
   statHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -884,34 +853,6 @@ const styles = StyleSheet.create({
     fontSize: typography.size.xs - 1,
     color: colors.textSecondary,
     marginTop: 2,
-  },
-  quickActionsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: borderRadius.lg,
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    marginBottom: spacing.lg,
-    ...shadows.sm,
-  },
-  quickActionItem: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-  },
-  quickActionIconCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickActionLabel: {
-    fontSize: typography.size.xs,
-    fontWeight: typography.weight.semibold,
-    color: colors.textPrimary,
   },
   recordHarvestBigBtn: {
     flexDirection: 'row',
@@ -1012,10 +953,10 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   sensorNoticeCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: '#FDF1EA',
     borderRadius: borderRadius.lg,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: '#F3D3C1',
     padding: spacing.md,
   },
   sensorNoticeHeader: {
@@ -1037,6 +978,8 @@ const styles = StyleSheet.create({
   traceabilityCard: {
     marginBottom: spacing.md,
     padding: spacing.md,
+    backgroundColor: '#FFF6DC',
+    borderColor: colors.softAmber,
   },
   traceabilityHeader: {
     flexDirection: 'row',
@@ -1047,7 +990,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: borderRadius.md,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: '#FFE8A3',
     alignItems: 'center',
     justifyContent: 'center',
   },

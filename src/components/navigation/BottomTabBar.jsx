@@ -1,9 +1,10 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../../constants/colors';
 import { spacing, typography, borderRadius, shadows } from '../../constants/layout';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 export const TABS = [
   {
@@ -34,12 +35,15 @@ export const TABS = [
 
 export function BottomTabBar({ activeTab = 'home', onTabPress, bottomInset = 0 }) {
   const { t } = useLanguage();
+  const { currentUser, userProfile } = useAuth();
+  const profilePhotoUrl = currentUser?.photoUrl || userProfile?.photoUrl || null;
 
   return (
     <View style={[styles.container, { paddingBottom: Math.max(bottomInset, 12) }]}>
       <View style={styles.tabBar}>
         {TABS.map((tab) => {
           const isActive = activeTab === tab.key;
+          const showAvatar = tab.key === 'profile' && Boolean(profilePhotoUrl);
           return (
             <TouchableOpacity
               key={tab.key}
@@ -48,11 +52,21 @@ export function BottomTabBar({ activeTab = 'home', onTabPress, bottomInset = 0 }
               style={styles.tabButton}
             >
               <View style={[styles.iconWrapper, isActive && styles.iconWrapperActive]}>
-                <Ionicons
-                  name={isActive ? tab.iconActive : tab.iconInactive}
-                  size={21}
-                  color={isActive ? colors.primaryDark : colors.textSecondary}
-                />
+                {showAvatar ? (
+                  <Image
+                    source={{ uri: profilePhotoUrl }}
+                    style={[
+                      styles.profileTabAvatar,
+                      isActive && styles.profileTabAvatarActive,
+                    ]}
+                  />
+                ) : (
+                  <Ionicons
+                    name={isActive ? tab.iconActive : tab.iconInactive}
+                    size={21}
+                    color={isActive ? colors.primaryDark : colors.textSecondary}
+                  />
+                )}
               </View>
               <Text
                 style={[
@@ -104,6 +118,17 @@ const styles = StyleSheet.create({
   },
   iconWrapperActive: {
     backgroundColor: colors.backgroundSecondary,
+  },
+  profileTabAvatar: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: colors.textSecondary,
+  },
+  profileTabAvatarActive: {
+    borderColor: colors.primaryDark,
+    borderWidth: 2,
   },
   activeDot: {
     width: 4,

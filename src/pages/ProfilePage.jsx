@@ -133,19 +133,13 @@ export function ProfilePage() {
         {/* Page Header */}
         <View style={styles.header}>
           <Text style={styles.screenTitle}>{t('profileTitle')}</Text>
-          <Text style={styles.sectionSubtitle}>
-            {t('profileSubtitle')}
-          </Text>
         </View>
 
         {/* Beekeeper Profile Hero Card */}
         <View style={styles.heroCard}>
           {/* Subtle Honeycomb Backdrop */}
           <View style={styles.heroPatternWrapper} pointerEvents="none">
-            <HoneycombPattern size={120} opacity={0.12} />
-          </View>
-          <View style={styles.heroBotanicalWrapper} pointerEvents="none">
-            <BotanicalAccent size={48} opacity={0.2} />
+            <HoneycombPattern size={120} opacity={0.14} />
           </View>
 
           <View style={styles.heroTopRow}>
@@ -156,9 +150,9 @@ export function ProfilePage() {
               activeOpacity={0.85}
               disabled={isUploadingPhoto}
             >
-              {currentUser?.photoUrl ? (
+              {currentUser?.photoUrl || userProfile?.photoUrl ? (
                 <Image
-                  source={{ uri: currentUser.photoUrl }}
+                  source={{ uri: currentUser?.photoUrl || userProfile?.photoUrl }}
                   style={styles.avatarImage}
                 />
               ) : (
@@ -200,9 +194,9 @@ export function ProfilePage() {
           <TouchableOpacity
             style={styles.editProfileButton}
             onPress={openEditModal}
-            activeOpacity={0.75}
+            activeOpacity={0.8}
           >
-            <Ionicons name="create-outline" size={16} color={colors.primaryDark} />
+            <Ionicons name="create-outline" size={16} color="#493D32" />
             <Text style={styles.editProfileButtonText}>Edit Profile Info</Text>
           </TouchableOpacity>
         </View>
@@ -211,7 +205,7 @@ export function ProfilePage() {
         <Text style={styles.sectionHeader}>Apiary & Location</Text>
         <View style={styles.card}>
           <View style={styles.infoRow}>
-            <View style={styles.infoIconBox}>
+            <View style={[styles.infoIconBox, { backgroundColor: '#FFE8A3', borderColor: colors.softAmber }]}>
               <Ionicons name="home" size={18} color={colors.primaryDark} />
             </View>
             <View style={{ flex: 1 }}>
@@ -223,8 +217,8 @@ export function ProfilePage() {
           </View>
 
           <View style={styles.infoRow}>
-            <View style={styles.infoIconBox}>
-              <Ionicons name="location" size={18} color={colors.primaryDark} />
+            <View style={[styles.infoIconBox, { backgroundColor: colors.sageLight, borderColor: colors.sage }]}>
+              <Ionicons name="location" size={18} color={colors.sageDark} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.infoLabel}>Jurisdiction / Region</Text>
@@ -234,9 +228,9 @@ export function ProfilePage() {
             </View>
           </View>
 
-          <View style={styles.infoRow}>
-            <View style={styles.infoIconBox}>
-              <Ionicons name="people" size={18} color={colors.primaryDark} />
+          <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
+            <View style={[styles.infoIconBox, { backgroundColor: '#EAF4FB', borderColor: '#B8DCF2' }]}>
+              <Ionicons name="people" size={18} color="#2E6F9E" />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.infoLabel}>{t('beekeeperCategory')}</Text>
@@ -249,29 +243,16 @@ export function ProfilePage() {
               </Text>
             </View>
           </View>
-
-          <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
-            <View style={styles.infoIconBox}>
-              <Ionicons name="finger-print" size={18} color={colors.primaryDark} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.infoLabel}>Account Identity</Text>
-              <Text style={styles.uidText} numberOfLines={1} selectable>
-                {user?.uid ? `ID: ${user.uid.slice(0, 14)}...` : 'HoneyChain Authorized'}
-              </Text>
-            </View>
-          </View>
         </View>
 
         {/* Language & Unit Preferences */}
         <Text style={styles.sectionHeader}>{t('languagePreference')}</Text>
         <View style={styles.card}>
-          <View style={styles.settingRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.settingTitle}>{t('language')}</Text>
-              <Text style={styles.settingSubtitle}>English / ಕನ್ನಡ / हिन्दी</Text>
+          <View style={styles.languageSettingRow}>
+            <Text style={styles.settingTitle}>{t('language')}</Text>
+            <View style={{ marginTop: spacing.xs }}>
+              <LanguageSelector compact={true} />
             </View>
-            <LanguageSelector compact={true} />
           </View>
 
           <View style={[styles.settingRow, { borderBottomWidth: 0 }]}>
@@ -442,12 +423,12 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   heroCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: '#FFF3CC',
     borderRadius: borderRadius.xl,
     padding: spacing.lg,
     marginBottom: spacing.lg,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: colors.softAmber,
     position: 'relative',
     overflow: 'hidden',
     ...shadows.card,
@@ -456,11 +437,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: -10,
     right: -10,
-  },
-  heroBotanicalWrapper: {
-    position: 'absolute',
-    bottom: 8,
-    right: 12,
   },
   heroTopRow: {
     flexDirection: 'row',
@@ -475,9 +451,9 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: colors.surfaceSecondary,
+    backgroundColor: colors.primary,
     borderWidth: 2,
-    borderColor: colors.primary,
+    borderColor: '#FFFDF7',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -486,13 +462,13 @@ const styles = StyleSheet.create({
     height: 68,
     borderRadius: 34,
     borderWidth: 2,
-    borderColor: colors.primary,
-    backgroundColor: colors.surfaceSecondary,
+    borderColor: '#FFFDF7',
+    backgroundColor: colors.primary,
   },
   avatarInitials: {
     fontSize: typography.size.xl,
     fontWeight: typography.weight.bold,
-    color: colors.primaryDark,
+    color: '#FFFDF7',
   },
   cameraIconBadge: {
     position: 'absolute',
@@ -519,7 +495,7 @@ const styles = StyleSheet.create({
   verifiedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surfaceSecondary,
+    backgroundColor: colors.status.healthy.bg,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: borderRadius.full,
@@ -528,12 +504,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
     marginBottom: 4,
     borderWidth: 1,
-    borderColor: colors.softAmber,
+    borderColor: colors.sage,
   },
   verifiedBadgeText: {
     fontSize: 10,
     fontWeight: typography.weight.bold,
-    color: colors.sage,
+    color: colors.sageDark,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
@@ -546,17 +522,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: spacing.sm,
-    backgroundColor: colors.surfaceSecondary,
+    paddingVertical: spacing.sm + 2,
+    backgroundColor: colors.primary,
     borderRadius: borderRadius.md,
     gap: spacing.xs,
-    borderWidth: 1,
-    borderColor: colors.softAmber,
   },
   editProfileButtonText: {
     fontSize: typography.size.xs + 1,
     fontWeight: typography.weight.bold,
-    color: colors.primaryDark,
+    color: '#493D32',
   },
   sectionHeader: {
     fontSize: typography.size.sm + 1,
@@ -609,6 +583,11 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
     marginTop: 1,
+  },
+  languageSettingRow: {
+    paddingVertical: spacing.sm + 2,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.surfaceBorder,
   },
   settingRow: {
     flexDirection: 'row',

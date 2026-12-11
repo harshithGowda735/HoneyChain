@@ -1,5 +1,5 @@
 import React from 'react';
-import { TouchableOpacity, StyleSheet, View, Text } from 'react-native';
+import { TouchableOpacity, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../../constants/colors';
 import { shadows } from '../../constants/layout';
@@ -21,9 +21,6 @@ export function VoiceSupportButton({ onPress, bottomOffset = 70 }) {
         accessibilityRole="button"
       >
         <Ionicons name="mic" size={24} color="#493D32" />
-        <View style={styles.badgeIndicator}>
-          <Text style={styles.badgeText}>AI</Text>
-        </View>
       </TouchableOpacity>
     </View>
   );
@@ -46,23 +43,6 @@ const styles = StyleSheet.create({
     borderColor: '#FFFDF7',
     ...shadows.glow,
     elevation: 8,
-  },
-  badgeIndicator: {
-    position: 'absolute',
-    top: -2,
-    right: -2,
-    backgroundColor: colors.primaryDark,
-    borderRadius: 8,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderWidth: 1.5,
-    borderColor: '#FFFDF7',
-  },
-  badgeText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#FFFDF7',
-    letterSpacing: 0.5,
   },
 });
 

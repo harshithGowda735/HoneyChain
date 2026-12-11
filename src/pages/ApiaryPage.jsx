@@ -123,17 +123,36 @@ export function ApiaryPage({
   // Batch for QR viewing
   const [activeQrBatch, setActiveQrBatch] = useState(null);
 
+  // Exclude colonies that already have a harvested batch from the Colonies tab
+  const harvestedHiveIds = useMemo(() => {
+    const ids = new Set();
+    batches.forEach((b) => {
+      if (b.hiveId) ids.add(b.hiveId);
+      if (Array.isArray(b.sourceHiveIds)) {
+        b.sourceHiveIds.forEach((id) => {
+          if (id) ids.add(id);
+        });
+      }
+    });
+    return ids;
+  }, [batches]);
+
+  const activeHives = useMemo(
+    () => hives.filter((h) => !harvestedHiveIds.has(h.id)),
+    [hives, harvestedHiveIds]
+  );
+
   // Filtered Hives based on search query
   const filteredHives = useMemo(() => {
-    if (!searchQuery.trim()) return hives;
+    if (!searchQuery.trim()) return activeHives;
     const q = searchQuery.toLowerCase().trim();
-    return hives.filter(
+    return activeHives.filter(
       (h) =>
         (h.name && h.name.toLowerCase().includes(q)) ||
         (h.location && h.location.toLowerCase().includes(q)) ||
         (h.id && h.id.toLowerCase().includes(q))
     );
-  }, [hives, searchQuery]);
+  }, [activeHives, searchQuery]);
 
   // Filtered Batches based on search query
   const filteredBatches = useMemo(() => {
@@ -338,7 +357,7 @@ export function ApiaryPage({
             <View style={{ flex: 1 }}>
               <Text style={styles.screenTitle}>{t('tabApiary', 'My Apiary')}</Text>
               <Text style={styles.screenSubtitle}>
-                {hives.length} Colonies • {batches.length} Certified Batches
+                {activeHives.length} Colonies • {batches.length} Certified Batches
               </Text>
             </View>
 
@@ -367,7 +386,7 @@ export function ApiaryPage({
                 color={activeSubTab === 'colonies' ? colors.primaryDark : colors.textSecondary}
               />
               <Text style={[styles.tabPillText, activeSubTab === 'colonies' && styles.tabPillTextActive]}>
-                Colonies ({hives.length})
+                Colonies ({activeHives.length})
               </Text>
             </TouchableOpacity>
 
