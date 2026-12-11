@@ -8,6 +8,7 @@ import {
   anchorBatchOnChain,
   verifyBatchOnChain,
 } from '../src/services/blockchainAnchor';
+import { authorizeBatchAnchor } from '../src/services/batchAuthorization';
 import {
   validateTelemetryPayload,
   validateDeviceApiKey,
@@ -284,7 +285,132 @@ async function runTests() {
       { 'X-Device-Key': 'invalid-key' }
     );
     assert.strictEqual(unauthTelemetry.status, 401, 'Unauthorized ESP32 device must return 401');
-    console.log('✅ PASS: HTTP security enforcement (401 unauth anchor, 401 bad device key, 400 invalid verify)');
+
+    // 6. Blockchain Anchor Ownership Authorization Regression Tests
+    const mockAuthDb = {
+      collection(colName: string) {
+        return {
+          doc(docId: string) {
+            return {
+              async get() {
+                if (colName === 'batches' && docId === 'batch_owner_1') {
+                  return {
+                    exists: true,
+                    id: 'batch_owner_1',
+                    data: () => ({
+                      batchCode: 'HC-2026-1001',
+                      ownerUid: 'beekeeper_A',
+                      hiveId: 'hive_A',
+                      honeyType: 'Multifloral',
+                      harvestDate: '2026-12-11',
+                      quantity: 12.5,
+                    }),
+                  };
+                }
+                if (colName === 'batches' && docId === 'batch_mismatched_hive') {
+                  return {
+                    exists: true,
+                    id: 'batch_mismatched_hive',
+                    data: () => ({
+                      batchCode: 'HC-2026-1002',
+                      ownerUid: 'beekeeper_A',
+                      hiveId: 'hive_B',
+                      honeyType: 'Acacia',
+                      harvestDate: '2026-12-11',
+                      quantity: 5.0,
+                    }),
+                  };
+                }
+                if (colName === 'hives' && docId === 'hive_A') {
+                  return { exists: true, id: 'hive_A', data: () => ({ ownerUid: 'beekeeper_A', name: 'Colony A' }) };
+                }
+                if (colName === 'hives' && docId === 'hive_B') {
+                  return { exists: true, id: 'hive_B', data: () => ({ ownerUid: 'beekeeper_B', name: 'Colony B' }) };
+                }
+                return { exists: false };
+              },
+            };
+          },
+        };
+      },
+    } as any;
+
+    const ownerAuthz = await authorizeBatchAnchor(
+      { uid: 'beekeeper_A', batchId: 'batch_owner_1', batchCode: 'HC-2026-1001', hiveId: 'hive_A' },
+      mockAuthDb
+    );
+    assert.strictEqual(ownerAuthz.authorized, true, 'Owner should be authorized for own batch + hive');
+
+    const crossUserAuthz = await authorizeBatchAnchor(
+      { uid: 'beekeeper_B', batchId: 'batch_owner_1', batchCode: 'HC-2026-1001', hiveId: 'hive_A' },
+      mockAuthDb
+    );
+    assert.strictEqual(crossUserAuthz.authorized, false);
+    assert.strictEqual(crossUserAuthz.statusCode, 403, 'Cross-user anchor must return 403');
+
+    const crossHiveAuthz = await authorizeBatchAnchor(
+      { uid: 'beekeeper_A', batchId: 'batch_mismatched_hive', batchCode: 'HC-2026-1002', hiveId: 'hive_B' },
+      mockAuthDb
+    );
+    assert.strictEqual(crossHiveAuthz.authorized, false);
+    assert.strictEqual(crossHiveAuthz.statusCode, 403, 'Batch on another user hive must return 403');
+
+    const missingBatchAuthz = await authorizeBatchAnchor(
+      { uid: 'beekeeper_A', batchId: 'batch_missing', batchCode: 'HC-2026-9999' },
+      mockAuthDb
+    );
+    assert.strictEqual(missingBatchAuthz.authorized, false);
+    assert.strictEqual(missingBatchAuthz.statusCode, 404, 'Missing batch must return 404');
+
+    // HTTP end-to-end anchor authorization checks via Express route
+    app.locals.verifyAuthToken = async (tok: string) => {
+      if (tok === 'valid_token_A') return { uid: 'beekeeper_A' };
+      if (tok === 'valid_token_B') return { uid: 'beekeeper_B' };
+      throw new Error('Invalid token');
+    };
+    app.locals.authorizeBatchAnchor = (input: any) => authorizeBatchAnchor(input, mockAuthDb);
+
+    const badTokenAnchor = await requestJson(
+      address.port,
+      'POST',
+      '/api/blockchain/anchor',
+      { ...sampleA, batchId: 'batch_owner_1' },
+      { Authorization: 'Bearer bad_token' }
+    );
+    assert.strictEqual(badTokenAnchor.status, 401, 'Invalid Firebase token must return 401');
+
+    const crossUserHttp = await requestJson(
+      address.port,
+      'POST',
+      '/api/blockchain/anchor',
+      { ...sampleA, batchId: 'batch_owner_1', hiveId: 'hive_A' },
+      { Authorization: 'Bearer valid_token_B' }
+    );
+    assert.strictEqual(crossUserHttp.status, 403, 'Cross-user HTTP anchor must return 403');
+
+    const ownerHttp = await requestJson(
+      address.port,
+      'POST',
+      '/api/blockchain/anchor',
+      { ...sampleA, batchId: 'batch_owner_1', hiveId: 'hive_A' },
+      { Authorization: 'Bearer valid_token_A' }
+    );
+    assert.strictEqual(ownerHttp.status, 200, 'Owner HTTP anchor request must pass authorization');
+
+    const publicVerifyHttp = await requestJson(
+      address.port,
+      'POST',
+      '/api/blockchain/verify',
+      sampleA
+    );
+    assert.strictEqual(publicVerifyHttp.status, 200);
+    assert.strictEqual('ownerUid' in publicVerifyHttp.data, false, 'Public verify must not expose ownerUid');
+    assert.strictEqual('phoneNumber' in publicVerifyHttp.data, false, 'Public verify must not expose phoneNumber');
+
+    delete app.locals.verifyAuthToken;
+    delete app.locals.authorizeBatchAnchor;
+
+    console.log('✅ PASS: HTTP security enforcement, anchor ownership (403/404/401) & public QR PII isolation');
   } finally {
     config.esp32ApiKey = prevEspKey;
     server.close();

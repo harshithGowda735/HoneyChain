@@ -133,11 +133,12 @@ export async function getBatchById(batchId, uid) {
  */
 export async function syncPublicBatchRecord(batchId, batchData, sourceHive) {
   const batchCode = batchData.batchCode;
+  const resolvedBatchId = batchId || batchData.id || '';
   if (!batchCode) return;
 
   const publicRecord = {
+    batchId: resolvedBatchId,
     batchCode,
-    ownerUid: batchData.ownerUid || auth.currentUser?.uid || '',
     hiveId: batchData.hiveId || '',
     honeyType: batchData.honeyType,
     harvestDate: batchData.harvestDate,

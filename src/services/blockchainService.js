@@ -86,7 +86,10 @@ export async function anchorBatchProvenance(batch, timeoutMs = 15000) {
         Accept: 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify(canonical),
+      body: JSON.stringify({
+        ...canonical,
+        batchId: batch.id || '',
+      }),
       signal: controller.signal,
     });
     clearTimeout(timer);
@@ -139,7 +142,10 @@ export async function verifyBatchProvenance(batch, timeoutMs = 10000) {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify(canonical),
+      body: JSON.stringify({
+        ...canonical,
+        batchId: batch.id || '',
+      }),
       signal: controller.signal,
     });
     clearTimeout(timer);

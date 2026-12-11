@@ -18,6 +18,13 @@ service cloud.firestore {
         get(/databases/$(database)/documents/hives/$(hiveId)).data.ownerUid == request.auth.uid;
     }
 
+    function isBatchOwner(batchId) {
+      return isAuthenticated() &&
+        batchId is string &&
+        exists(/databases/$(database)/documents/batches/$(batchId)) &&
+        get(/databases/$(database)/documents/batches/$(batchId)).data.ownerUid == request.auth.uid;
+    }
+
     // 1. User Profiles
     match /users/{userId} {
       allow read: if isOwner(userId);
@@ -75,16 +82,18 @@ service cloud.firestore {
 
     // 4. Public Consumer Batches Collection
     match /public_batches/{batchCode} {
-      // Consumers can view verified batch info without authentication
+      // Consumers can view verified batch info without authentication (no ownerUid stored)
       allow read: if true;
-      // Only the owning authenticated beekeeper can create, update, or remove their batch record
+      // Only the owning authenticated beekeeper (verified via private batches/{batchId}) can write
       allow create: if isAuthenticated() &&
-        request.resource.data.ownerUid == request.auth.uid;
+        isBatchOwner(request.resource.data.batchId) &&
+        !('ownerUid' in request.resource.data);
       allow update: if isAuthenticated() &&
-        resource.data.ownerUid == request.auth.uid &&
-        request.resource.data.ownerUid == request.auth.uid;
+        isBatchOwner(resource.data.batchId) &&
+        request.resource.data.batchId == resource.data.batchId &&
+        !('ownerUid' in request.resource.data);
       allow delete: if isAuthenticated() &&
-        resource.data.ownerUid == request.auth.uid;
+        isBatchOwner(resource.data.batchId);
     }
 
     // Deny all other unmatched paths

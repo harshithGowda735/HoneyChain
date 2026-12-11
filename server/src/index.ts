@@ -14,6 +14,7 @@ import {
   getBlockchainStatus,
   verifyBatchOnChain,
 } from './services/blockchainAnchor';
+import { authorizeBatchAnchor } from './services/batchAuthorization';
 import {
   validateDeviceApiKey,
   processTelemetryIngestion,
@@ -208,8 +209,11 @@ app.post(
         return;
       }
 
+      let verifiedUid = '';
       try {
-        await verifyAuthToken(token);
+        const tokenVerifier = app.locals.verifyAuthToken || verifyAuthToken;
+        const verified = await tokenVerifier(token);
+        verifiedUid = verified.uid;
       } catch (authErr: any) {
         res.status(401).json({
           success: false,
@@ -219,6 +223,7 @@ app.post(
       }
 
       const {
+        batchId,
         batchCode,
         honeyType,
         harvestDate,
@@ -237,15 +242,34 @@ app.post(
         return;
       }
 
-      const result = await anchorBatchOnChain({
+      const authorizer = app.locals.authorizeBatchAnchor || authorizeBatchAnchor;
+      const authz = await authorizer({
+        uid: verifiedUid,
+        idToken: token,
+        batchId,
         batchCode,
-        honeyType,
-        harvestDate,
-        quantity,
-        unit,
         hiveId,
-        originApiary,
-        originLocation,
+      });
+
+      if (!authz.authorized) {
+        res.status(authz.statusCode || 403).json({
+          success: false,
+          error: authz.error || 'Forbidden: batch ownership verification failed.',
+        });
+        return;
+      }
+
+      const trustedBatch = authz.batchData || {};
+      const trustedHive = authz.hiveData || {};
+      const result = await anchorBatchOnChain({
+        batchCode: trustedBatch.batchCode || batchCode,
+        honeyType: trustedBatch.honeyType || honeyType,
+        harvestDate: trustedBatch.harvestDate || harvestDate,
+        quantity: trustedBatch.quantity ?? quantity,
+        unit: trustedBatch.unit || unit,
+        hiveId: trustedBatch.hiveId || hiveId,
+        originApiary: trustedBatch.originApiary || trustedHive.apiaryName || originApiary,
+        originLocation: trustedBatch.originLocation || trustedHive.location || originLocation,
       });
 
       const httpStatus = result.status === 'failed' ? 502 : result.status === 'mismatch' ? 409 : 200;
