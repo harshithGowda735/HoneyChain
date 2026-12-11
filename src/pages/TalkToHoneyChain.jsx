@@ -120,12 +120,14 @@ export function TalkToHoneyChain({ visible, onClose }) {
   const maxRecordTimerRef = useRef(null);
   const recordStartTimeRef = useRef(0);
   const isPressHeldRef = useRef(false);
+  const isRecordingRef = useRef(false);
   const isBusyRef = useRef(false);
   const greetingReqIdRef = useRef(0);
 
   const cleanupAudio = useCallback(async () => {
     greetingReqIdRef.current += 1;
     isPressHeldRef.current = false;
+    isRecordingRef.current = false;
     clearInterval(recordTimerRef.current);
     clearTimeout(maxRecordTimerRef.current);
     if (recorderRef.current) {
@@ -230,7 +232,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
     playGreetingAudio(newGreeting, langCode);
   };
 
-  const submitAudioTurn = async (uri) => {
+  const submitAudioTurn = async (uri, recordingDurationMs = 0) => {
     if (isBusyRef.current) return;
     isBusyRef.current = true;
     setLastFailedAudioUri('');
@@ -238,6 +240,9 @@ export function TalkToHoneyChain({ visible, onClose }) {
 
     try {
       const response = await sendVoiceTurn(uri, selectedLanguage);
+      if (response && response.metrics) {
+        response.metrics.recordingDurationMs = recordingDurationMs;
+      }
       handleResponse(response);
     } catch (err) {
       console.warn('[Voice Assistant] Processing error:', err?.message);
@@ -315,6 +320,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
       }
 
       recordStartTimeRef.current = Date.now();
+      isRecordingRef.current = true;
       setAssistantState('recording');
       setRecordSeconds(0);
 
@@ -348,9 +354,10 @@ export function TalkToHoneyChain({ visible, onClose }) {
     clearInterval(recordTimerRef.current);
     clearTimeout(maxRecordTimerRef.current);
 
-    if (!recorderRef.current || assistantState !== 'recording') {
+    if (!recorderRef.current || !isRecordingRef.current) {
       return;
     }
+    isRecordingRef.current = false;
 
     const durationMs = Date.now() - recordStartTimeRef.current;
     const recorder = recorderRef.current;
@@ -375,7 +382,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
         throw new Error('Recorded audio file URI unavailable.');
       }
 
-      await submitAudioTurn(uri);
+      await submitAudioTurn(uri, durationMs);
     } catch (err) {
       console.warn('[Voice Assistant] Recording stop error:', err?.message);
       setErrorMessage(err?.message || 'Error finalizing recorded audio.');

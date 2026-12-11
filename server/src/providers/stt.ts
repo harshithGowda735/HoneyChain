@@ -49,7 +49,11 @@ export class GroqSTTProvider implements ISTTProvider {
     if (cleanMime.includes(';')) cleanMime = cleanMime.split(';')[0].trim();
     if (cleanMime === 'audio/x-m4a') cleanMime = 'audio/m4a';
 
-    const filename = cleanMime.endsWith('wav') ? 'audio.wav' : 'audio.m4a';
+    const filename = cleanMime.includes('wav')
+      ? 'audio.wav'
+      : cleanMime.includes('mpeg') || cleanMime.includes('mp3')
+      ? 'audio.mp3'
+      : 'audio.m4a';
     const file = await toFile(audioBuffer, filename, { type: cleanMime });
 
     // Extract 2-letter ISO language code for Whisper hint
@@ -71,6 +75,23 @@ export class GroqSTTProvider implements ISTTProvider {
 
     const rawText = transcription.text ? transcription.text.trim() : '';
     const detectedLang = (transcription as any).language || isoLang || 'en';
+    const segments = Array.isArray((transcription as any).segments) ? (transcription as any).segments : [];
+
+    // Guard against Whisper hallucinating short phrases on pure silence
+    const isLikelySilenceHallucination =
+      segments.length > 0 &&
+      segments.every((seg: any) => typeof seg?.no_speech_prob === 'number' && seg.no_speech_prob > 0.85) &&
+      rawText.length < 40;
+
+    if (isLikelySilenceHallucination) {
+      console.log(`[STT] Rejected probable silence hallucination (no_speech_prob > 0.85): "${rawText}"`);
+      return {
+        text: '[unintelligible]',
+        language: languageHint || 'en-IN',
+        provider: this.name,
+        isMock: false,
+      };
+    }
 
     // Map detected code back to SupportedLanguage
     let finalLang: SupportedLanguage = 'en-IN';

@@ -125,13 +125,19 @@ ${userContextText}
 
 Generate the grounded spoken answer in ${targetLang}:`;
 
-    console.log(`[LLM] Generating answer using ${config.geminiModel} in ${targetLang}...`);
+    console.log(
+      `[LLM] Generating answer using ${config.geminiModel} in ${targetLang} (ragChunks=${retrievedKnowledge.length}, hasUserCtx=${Boolean(beekeeperContext)}, hives=${beekeeperContext?.hivesCount ?? 0})...`
+    );
     const result = await model.generateContent([
       { text: systemPrompt },
       { text: userPrompt },
     ]);
 
     let responseText = result.response.text().trim();
+    if (!responseText) {
+      throw new Error('Gemini returned an empty response.');
+    }
+    console.log(`[LLM] Gemini response status=OK, chars=${responseText.length}`);
     const needsEscalation =
       responseText.includes('[NEEDS_ESCALATION]') ||
       responseText.toLowerCase().includes('not available in the current knowledge') ||

@@ -2,6 +2,7 @@ import assert from 'assert';
 import { retrieveRelevantChunks, clearRetrievalCache } from '../src/rag/retrieve';
 import { processVoiceSupportTurn } from '../src/pipeline';
 import { fetchBeekeeperContext } from '../src/services/userContext';
+import { createTTSProvider } from '../src/providers/tts';
 
 async function runTests() {
   console.log('======================================================');
@@ -84,7 +85,40 @@ async function runTests() {
     `✅ PASS: E2E Kannada turn (${turnKn.metrics.totalLatencyMs}ms | RAG=${turnKn.metrics.ragLatencyMs}ms, LLM=${turnKn.metrics.llmLatencyMs}ms, TTS=${turnKn.metrics.ttsLatencyMs}ms)`
   );
 
+  // 9. End-to-end turn in Hindi
+  const turnHi = await processVoiceSupportTurn({
+    textQuery: 'शहद की कटाई कब करनी चाहिए?',
+    language: 'hi-IN',
+    uid: 'anonymous_beekeeper',
+  });
+  assert.strictEqual(turnHi.success, true);
+  assert(turnHi.answerText.length > 5);
+  console.log(
+    `✅ PASS: E2E Hindi turn (${turnHi.metrics.totalLatencyMs}ms | RAG=${turnHi.metrics.ragLatencyMs}ms, LLM=${turnHi.metrics.llmLatencyMs}ms, TTS=${turnHi.metrics.ttsLatencyMs}ms)`
+  );
+
+  // 10. Real Audio STT -> RAG -> Gemini -> TTS roundtrip
+  const ttsForSample = createTTSProvider();
+  const sampleSpeech = await ttsForSample.synthesize('When should I harvest honey from my hive?', 'en-IN');
+  assert(sampleSpeech.audioBase64 && sampleSpeech.audioBase64.length > 1000, 'Expected valid TTS sample audio for STT test');
+  const sampleBuffer = Buffer.from(sampleSpeech.audioBase64, 'base64');
+
+  const audioTurn = await processVoiceSupportTurn({
+    audioBuffer: sampleBuffer,
+    mimeType: 'audio/mpeg',
+    language: 'en-IN',
+    uid: 'anonymous_beekeeper',
+  });
+  assert.strictEqual(audioTurn.success, true);
+  assert(audioTurn.transcript.toLowerCase().includes('harvest') || audioTurn.transcript.toLowerCase().includes('honey'), `Expected Whisper to transcribe harvest/honey, got "${audioTurn.transcript}"`);
+  assert(audioTurn.citations.length > 0, 'Expected RAG citations for audio turn');
+  assert(audioTurn.audioBase64 && audioTurn.audioBase64.length > 200, 'Expected MP3 audioBase64 in audio turn response');
+  console.log(
+    `✅ PASS: Real Audio E2E roundtrip (${audioTurn.metrics.totalLatencyMs}ms | STT=${audioTurn.metrics.sttLatencyMs}ms, RAG=${audioTurn.metrics.ragLatencyMs}ms (embed=${audioTurn.metrics.embeddingLatencyMs}ms), LLM=${audioTurn.metrics.llmLatencyMs}ms, TTS=${audioTurn.metrics.ttsLatencyMs}ms)`
+  );
+
   console.log('\n🎉 All Voice AI & RAG integration checks passed!');
+  process.exit(0);
 }
 
 runTests().catch((err) => {
