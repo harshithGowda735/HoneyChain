@@ -64,6 +64,7 @@ export async function sendPhoneVerificationCode(phoneNumber, recaptchaToken = ''
     throw new Error('Phone number must include country code (e.g. +91).');
   }
 
+  let firebaseError = '';
   try {
     const endpoint = `https://identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode?key=${FIREBASE_API_KEY}`;
     const bodyPayload = {
@@ -89,8 +90,12 @@ export async function sendPhoneVerificationCode(phoneNumber, recaptchaToken = ''
         demoOtp: DEMO_OTP,
       };
     }
+
+    firebaseError = data?.error?.message || `HTTP ${response.status}`;
+    console.warn('[phoneAuthService] Cloud SMS dispatch error:', firebaseError);
   } catch (err) {
-    console.log('[phoneAuthService] Cloud SMS dispatch noticed:', err?.message);
+    firebaseError = err?.message || 'Network request failed';
+    console.log('[phoneAuthService] Cloud SMS dispatch noticed:', firebaseError);
   }
 
   // Demo fallback session only when explicitly enabled via EXPO_PUBLIC_ALLOW_DEMO_AUTH=true
@@ -102,7 +107,11 @@ export async function sendPhoneVerificationCode(phoneNumber, recaptchaToken = ''
     };
   }
 
-  throw new Error('Unable to dispatch SMS verification code. Please check your phone number and network.');
+  throw new Error(
+    firebaseError
+      ? `Unable to dispatch SMS verification code (${firebaseError}).`
+      : 'Unable to dispatch SMS verification code. Please check your phone number and network.'
+  );
 }
 
 /**

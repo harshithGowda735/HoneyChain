@@ -58,7 +58,7 @@ const handleHealth = async (_req: Request, res: Response): Promise<void> => {
       groqConfigured: Boolean(config.groqApiKey),
       geminiConfigured: Boolean(config.geminiApiKey),
       geminiModel: config.geminiModel,
-      ttsEngine: 'Microsoft-Edge-TTS',
+      ttsEngine: `Gemini-TTS (${config.geminiTtsModel}) -> Microsoft-Edge-TTS fallback`,
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {
@@ -114,6 +114,7 @@ app.post(
 
       const language = (req.body.language || 'en-IN') as SupportedLanguage;
       const textQuery = req.body.textQuery ? String(req.body.textQuery) : undefined;
+      const skipTts = req.body.skipTts === true || req.body.skipTts === 'true';
       const file = req.file;
 
       let audioBuffer = file ? file.buffer : undefined;
@@ -139,6 +140,7 @@ app.post(
         uid,
         idToken: verifiedToken,
         textQuery,
+        skipTts,
       });
 
       res.json(result);

@@ -126,18 +126,31 @@ ${userContextText}
 Generate the grounded spoken answer in ${targetLang}:`;
 
     console.log(
-      `[LLM] Generating answer using ${config.geminiModel} in ${targetLang} (ragChunks=${retrievedKnowledge.length}, hasUserCtx=${Boolean(beekeeperContext)}, hives=${beekeeperContext?.hivesCount ?? 0})...`
+      `[LLM] Streaming answer using ${config.geminiModel} in ${targetLang} (ragChunks=${retrievedKnowledge.length}, hasUserCtx=${Boolean(beekeeperContext)}, hives=${beekeeperContext?.hivesCount ?? 0})...`
     );
-    const result = await model.generateContent([
+    const llmStart = Date.now();
+    let firstTokenMs: number | undefined;
+    const streamResult = await model.generateContentStream([
       { text: systemPrompt },
       { text: userPrompt },
     ]);
 
-    let responseText = result.response.text().trim();
+    let rawText = '';
+    for await (const chunk of streamResult.stream) {
+      const part = chunk.text();
+      if (part) {
+        if (firstTokenMs === undefined) {
+          firstTokenMs = Date.now() - llmStart;
+        }
+        rawText += part;
+      }
+    }
+
+    let responseText = rawText.trim();
     if (!responseText) {
       throw new Error('Gemini returned an empty response.');
     }
-    console.log(`[LLM] Gemini response status=OK, chars=${responseText.length}`);
+    console.log(`[LLM] Gemini response status=OK, ttft=${firstTokenMs ?? 0}ms, chars=${responseText.length}`);
     const needsEscalation =
       responseText.includes('[NEEDS_ESCALATION]') ||
       responseText.toLowerCase().includes('not available in the current knowledge') ||
@@ -160,6 +173,7 @@ Generate the grounded spoken answer in ${targetLang}:`;
       needsEscalation,
       citations,
       provider: this.name,
+      firstTokenMs,
       isMock: false,
     };
   }

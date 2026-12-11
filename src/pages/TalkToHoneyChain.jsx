@@ -123,9 +123,11 @@ export function TalkToHoneyChain({ visible, onClose }) {
   const isRecordingRef = useRef(false);
   const isBusyRef = useRef(false);
   const greetingReqIdRef = useRef(0);
+  const turnReqIdRef = useRef(0);
 
   const cleanupAudio = useCallback(async () => {
     greetingReqIdRef.current += 1;
+    turnReqIdRef.current += 1;
     isPressHeldRef.current = false;
     isRecordingRef.current = false;
     clearInterval(recordTimerRef.current);
@@ -164,6 +166,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
       if (ttsRes && ttsRes.audioBase64) {
         await playAudioResponse(ttsRes.audioBase64, greeting, {
           language: lang,
+          mimeType: ttsRes.mimeType,
           onDone: () => setIsPlayingGreeting(false),
           onError: () => setIsPlayingGreeting(false),
         });
@@ -214,6 +217,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
    */
   const stopPlayback = () => {
     greetingReqIdRef.current += 1;
+    turnReqIdRef.current += 1;
     stopAudioPlayback();
     setIsPlayingGreeting(false);
     if (assistantState === 'speaking') {
@@ -418,13 +422,17 @@ export function TalkToHoneyChain({ visible, onClose }) {
   };
 
   /**
-   * Handles backend response and plays audio MP3
+   * Handles backend response: displays text immediately, then fetches/plays Gemini TTS audio
    */
-  const handleResponse = (response) => {
+  const handleResponse = async (response) => {
     if (!response || !response.success) {
       throw new Error(response?.error || 'Failed to process request.');
     }
 
+    const turnReqId = ++turnReqIdRef.current;
+    const targetLang = response.language || selectedLanguage;
+
+    // 1. Progressive text rendering (no waiting for TTS synthesis)
     setTranscript(response.transcript || response.answerText);
     setAnswer(response.answerText);
     setCitations(response.citations || []);
@@ -433,9 +441,28 @@ export function TalkToHoneyChain({ visible, onClose }) {
     setTurnMetrics(response.metrics || null);
     setAssistantState('speaking');
 
-    // Playback response via Edge TTS audioBase64 MP3 (with expo-speech fallback)
-    playAudioResponse(response.audioBase64, response.answerText, {
-      language: response.language || selectedLanguage,
+    // 2. Play audio if already bundled, or synthesize progressively via Gemini TTS
+    let audioBase64 = response.audioBase64 || '';
+    let audioMimeType = response.audioMimeType || 'audio/wav';
+
+    if (!audioBase64 && response.answerText) {
+      const ttsStart = Date.now();
+      const ttsRes = await synthesizeSpeech(response.answerText, targetLang);
+      if (turnReqId !== turnReqIdRef.current) return;
+      if (ttsRes) {
+        audioBase64 = ttsRes.audioBase64 || '';
+        audioMimeType = ttsRes.mimeType || 'audio/wav';
+        setTurnMetrics((prev) =>
+          prev ? { ...prev, ttsLatencyMs: Date.now() - ttsStart } : prev
+        );
+      }
+    }
+
+    if (turnReqId !== turnReqIdRef.current) return;
+
+    playAudioResponse(audioBase64, response.answerText, {
+      language: targetLang,
+      mimeType: audioMimeType,
       onDone: () => setAssistantState('idle'),
       onError: () => setAssistantState('idle'),
     });

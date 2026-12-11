@@ -118,7 +118,7 @@ export function AuthPage({ onOpenPublicScanner }) {
     setIsSubmitting(true);
 
     try {
-      await verifyOtp(rawOtp, sessionInfo);
+      await verifyOtp(sessionInfo, rawOtp, { phoneNumber: pendingPhone });
       // Navigation handles routing automatically on user state change
     } catch (err) {
       const code = err?.code || '';

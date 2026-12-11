@@ -3,6 +3,7 @@ import { retrieveRelevantChunks, clearRetrievalCache } from '../src/rag/retrieve
 import { processVoiceSupportTurn } from '../src/pipeline';
 import { fetchBeekeeperContext } from '../src/services/userContext';
 import { createTTSProvider } from '../src/providers/tts';
+import { config } from '../src/config';
 
 async function runTests() {
   console.log('======================================================');
@@ -105,17 +106,40 @@ async function runTests() {
 
   const audioTurn = await processVoiceSupportTurn({
     audioBuffer: sampleBuffer,
-    mimeType: 'audio/mpeg',
+    mimeType: sampleSpeech.mimeType || 'audio/wav',
     language: 'en-IN',
     uid: 'anonymous_beekeeper',
   });
   assert.strictEqual(audioTurn.success, true);
   assert(audioTurn.transcript.toLowerCase().includes('harvest') || audioTurn.transcript.toLowerCase().includes('honey'), `Expected Whisper to transcribe harvest/honey, got "${audioTurn.transcript}"`);
   assert(audioTurn.citations.length > 0, 'Expected RAG citations for audio turn');
-  assert(audioTurn.audioBase64 && audioTurn.audioBase64.length > 200, 'Expected MP3 audioBase64 in audio turn response');
+  assert(audioTurn.audioBase64 && audioTurn.audioBase64.length > 200, 'Expected audioBase64 in audio turn response');
   console.log(
-    `✅ PASS: Real Audio E2E roundtrip (${audioTurn.metrics.totalLatencyMs}ms | STT=${audioTurn.metrics.sttLatencyMs}ms, RAG=${audioTurn.metrics.ragLatencyMs}ms (embed=${audioTurn.metrics.embeddingLatencyMs}ms), LLM=${audioTurn.metrics.llmLatencyMs}ms, TTS=${audioTurn.metrics.ttsLatencyMs}ms)`
+    `✅ PASS: Real Audio E2E roundtrip (${audioTurn.metrics.totalLatencyMs}ms | STT=${audioTurn.metrics.sttLatencyMs}ms, RAG=${audioTurn.metrics.ragLatencyMs}ms (embed=${audioTurn.metrics.embeddingLatencyMs}ms), TTFT=${audioTurn.metrics.llmFirstTokenMs}ms, LLM=${audioTurn.metrics.llmLatencyMs}ms, TTS=${audioTurn.metrics.ttsLatencyMs}ms, provider=${audioTurn.providers?.tts})`
   );
+
+  // 11. Progressive text-first turn (skipTts=true)
+  const textFirstTurn = await processVoiceSupportTurn({
+    textQuery: 'When should I harvest honey from my hive?',
+    language: 'en-IN',
+    uid: 'anonymous_beekeeper',
+    skipTts: true,
+  });
+  assert.strictEqual(textFirstTurn.success, true);
+  assert(textFirstTurn.answerText.length > 10);
+  assert.strictEqual(textFirstTurn.metrics.ttsLatencyMs, 0);
+  console.log(
+    `✅ PASS: Progressive text-first turn (${textFirstTurn.metrics.totalLatencyMs}ms | TTFT=${textFirstTurn.metrics.llmFirstTokenMs}ms, LLM=${textFirstTurn.metrics.llmLatencyMs}ms, TTS skipped)`
+  );
+
+  // 12. Gemini TTS failure -> Edge TTS fallback
+  const prevTtsModel = config.geminiTtsModel;
+  config.geminiTtsModel = 'non-existent-gemini-tts-model';
+  const fallbackTts = createTTSProvider();
+  const fbRes = await fallbackTts.synthesize('Hive temperature is normal.', 'en-IN');
+  config.geminiTtsModel = prevTtsModel;
+  assert.strictEqual(fbRes.provider, 'Microsoft-Edge-TTS', 'Expected Edge TTS fallback when Gemini TTS fails');
+  console.log(`✅ PASS: Gemini TTS failure gracefully fell back to ${fbRes.provider} (b64=${fbRes.audioBase64.length})`);
 
   console.log('\n🎉 All Voice AI & RAG integration checks passed!');
   process.exit(0);

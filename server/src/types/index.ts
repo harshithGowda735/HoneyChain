@@ -66,6 +66,7 @@ export interface LLMAnswer {
   needsEscalation: boolean;
   citations: string[];
   provider: string;
+  firstTokenMs?: number;
   isMock?: boolean;
 }
 
@@ -73,6 +74,7 @@ export interface TTSResult {
   audioBase64: string;
   mimeType: string;
   provider: string;
+  firstAudioMs?: number;
   onDeviceFallback?: boolean;
   isMock?: boolean;
 }
@@ -83,7 +85,9 @@ export interface VoiceTurnMetrics {
   ragLatencyMs: number;
   embeddingLatencyMs?: number;
   vectorSearchLatencyMs?: number;
+  llmFirstTokenMs?: number;
   llmLatencyMs: number;
+  ttsFirstAudioMs?: number;
   ttsLatencyMs: number;
   totalLatencyMs: number;
 }
