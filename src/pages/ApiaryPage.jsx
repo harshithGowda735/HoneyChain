@@ -28,6 +28,7 @@ import { formatDate } from '../utils/formatDate';
 import {
   determineSensorConnectionStatus,
   getRecentHiveReadings,
+  subscribeToHiveReadings,
 } from '../services/sensorService';
 import { saveHiveMaintenance, getHiveMaintenanceStatus } from '../services/maintenanceService';
 import { useAuth } from '../context/AuthContext';
@@ -65,9 +66,10 @@ export function ApiaryPage({
   const [selectedHiveReadings, setSelectedHiveReadings] = useState([]);
   const [selectedBatch, setSelectedBatch] = useState(null);
 
-  // Load historical readings when selectedHive changes
+  // Load and subscribe to live historical readings when selectedHive changes
   React.useEffect(() => {
     let isMounted = true;
+    let unsubscribe = () => {};
     if (selectedHive?.id && user?.uid) {
       getRecentHiveReadings(selectedHive.id, user.uid, 50).then((list) => {
         if (isMounted) {
@@ -85,11 +87,18 @@ export function ApiaryPage({
           }
         }
       });
+
+      unsubscribe = subscribeToHiveReadings(selectedHive.id, user.uid, 50, (liveList) => {
+        if (isMounted && Array.isArray(liveList) && liveList.length > 0) {
+          setSelectedHiveReadings(liveList);
+        }
+      });
     } else {
       setSelectedHiveReadings([]);
     }
     return () => {
       isMounted = false;
+      if (typeof unsubscribe === 'function') unsubscribe();
     };
   }, [selectedHive?.id, user?.uid]);
 

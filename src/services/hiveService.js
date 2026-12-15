@@ -8,6 +8,7 @@ import {
   deleteDoc,
   query,
   where,
+  onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -223,10 +224,54 @@ export async function deleteHive(hiveId, uid) {
   return { success: true, id: hiveId };
 }
 
+/**
+ * Subscribes to live Firestore updates for all hives owned by `uid` (including ESP32 updates).
+ * Returns an unsubscribe function.
+ */
+export function subscribeToUserHives(uid, onUpdate, onError) {
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) {
+    return () => {};
+  }
+
+  try {
+    const hivesRef = collection(db, 'hives');
+    const q = query(hivesRef, where('ownerUid', '==', uid));
+
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const hives = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data(),
+        }));
+        const sorted = hives.sort((a, b) => {
+          const timeA = a.createdAt?.toMillis
+            ? a.createdAt.toMillis()
+            : (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.createdAt || 0).getTime());
+          const timeB = b.createdAt?.toMillis
+            ? b.createdAt.toMillis()
+            : (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : new Date(b.createdAt || 0).getTime());
+          return timeB - timeA;
+        });
+        saveLocalHives(uid, sorted);
+        if (onUpdate) onUpdate(sorted);
+      },
+      (err) => {
+        console.log('[HiveService] Live hive listener notice:', err?.message);
+        if (onError) onError(err);
+      }
+    );
+  } catch (err) {
+    console.log('[HiveService] Could not attach live hive listener:', err?.message);
+    return () => {};
+  }
+}
+
 export default {
   getUserHives,
   getHiveById,
   createHive,
   updateHive,
   deleteHive,
+  subscribeToUserHives,
 };

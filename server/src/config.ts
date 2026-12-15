@@ -45,6 +45,7 @@ export const config = {
   maxAudioSizeBytes: 15 * 1024 * 1024, // 15MB
   topKRetrieval: 4,
   allowMock: process.env.ALLOW_MOCK === 'true',
+  esp32ApiKey: process.env.ESP32_API_KEY || '',
 };
 
 export function validateStartupConfig(): void {
