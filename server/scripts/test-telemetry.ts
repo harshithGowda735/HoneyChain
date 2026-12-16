@@ -1,6 +1,8 @@
 import assert from 'assert';
+import path from 'path';
 import admin from 'firebase-admin';
 import { config } from '../src/config';
+import { resolveServiceAccountPath } from '../src/services/firebase';
 import {
   validateDeviceApiKey,
   validateTelemetryPayload,
@@ -475,6 +477,23 @@ async function main() {
 
   await testScenario('Route accepts valid X-Device-Key header', () => {
     assert.strictEqual(validateDeviceApiKey('test_esp32_secret_key_12345'), true);
+  });
+
+  // 5. Firebase Service Account Path Resolution
+  console.log('\n--- 5. Firebase Service Account Path Resolution ---');
+
+  await testScenario('Resolves relative service-account path against server root', () => {
+    const expected = path.resolve(__dirname, '..', 'serviceAccountKey.json');
+    assert.strictEqual(resolveServiceAccountPath('./serviceAccountKey.json'), expected);
+  });
+
+  await testScenario('Preserves absolute service-account path unchanged', () => {
+    const absPath = path.resolve(__dirname, '..', 'absKey.json');
+    assert.strictEqual(resolveServiceAccountPath(absPath), absPath);
+  });
+
+  await testScenario('Returns empty string for blank service-account path', () => {
+    assert.strictEqual(resolveServiceAccountPath('   '), '');
   });
 
   console.log('\n======================================================');

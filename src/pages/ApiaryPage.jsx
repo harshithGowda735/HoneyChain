@@ -89,7 +89,7 @@ export function ApiaryPage({
       });
 
       unsubscribe = subscribeToHiveReadings(selectedHive.id, user.uid, 50, (liveList) => {
-        if (isMounted && Array.isArray(liveList) && liveList.length > 0) {
+        if (isMounted && Array.isArray(liveList)) {
           setSelectedHiveReadings(liveList);
         }
       });

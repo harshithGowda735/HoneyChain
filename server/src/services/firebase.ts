@@ -1,8 +1,20 @@
 import admin from 'firebase-admin';
 import fs from 'fs';
+import path from 'path';
 import { config } from '../config';
 
 let adminApp: admin.app.App | null = null;
+
+/**
+ * Resolves relative FIREBASE_SERVICE_ACCOUNT_KEY paths against the server root directory
+ * (`server/`) rather than `process.cwd()`, while preserving absolute paths.
+ */
+export function resolveServiceAccountPath(rawPath: string): string {
+  const trimmed = (rawPath || '').trim();
+  if (!trimmed) return '';
+  if (path.isAbsolute(trimmed)) return trimmed;
+  return path.resolve(__dirname, '../..', trimmed);
+}
 
 export function getFirebaseAdmin(): admin.app.App {
   if (adminApp) return adminApp;
@@ -12,9 +24,11 @@ export function getFirebaseAdmin(): admin.app.App {
     return adminApp;
   }
 
+  const resolvedServiceAccountPath = resolveServiceAccountPath(config.serviceAccountPath);
+
   try {
-    if (config.serviceAccountPath && fs.existsSync(config.serviceAccountPath)) {
-      const serviceAccount = JSON.parse(fs.readFileSync(config.serviceAccountPath, 'utf-8'));
+    if (resolvedServiceAccountPath && fs.existsSync(resolvedServiceAccountPath)) {
+      const serviceAccount = JSON.parse(fs.readFileSync(resolvedServiceAccountPath, 'utf-8'));
       adminApp = admin.initializeApp({
         credential: admin.credential.cert(serviceAccount),
         projectId: config.firebaseProjectId,
