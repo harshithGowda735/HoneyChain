@@ -16,6 +16,39 @@ export function resolveServiceAccountPath(rawPath: string): string {
   return path.resolve(__dirname, '../..', trimmed);
 }
 
+export function parseServiceAccountJson(rawJson: string): admin.ServiceAccount {
+  const trimmed = (rawJson || '').trim();
+  if (!trimmed) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is empty.');
+  }
+
+  let jsonText = trimmed;
+  if (!trimmed.startsWith('{')) {
+    try {
+      jsonText = Buffer.from(trimmed, 'base64').toString('utf-8');
+    } catch {
+      throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is neither valid JSON nor base64-encoded JSON.');
+    }
+  }
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON contains invalid JSON.');
+  }
+
+  if (!parsed || typeof parsed !== 'object' || !parsed.private_key || !parsed.client_email) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is missing required fields (client_email, private_key).');
+  }
+
+  if (typeof parsed.private_key === 'string') {
+    parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+  }
+
+  return parsed as admin.ServiceAccount;
+}
+
 export function getFirebaseAdmin(): admin.app.App {
   if (adminApp) return adminApp;
 
@@ -24,29 +57,41 @@ export function getFirebaseAdmin(): admin.app.App {
     return adminApp;
   }
 
-  const resolvedServiceAccountPath = resolveServiceAccountPath(config.serviceAccountPath);
-
-  try {
-    if (resolvedServiceAccountPath && fs.existsSync(resolvedServiceAccountPath)) {
-      const serviceAccount = JSON.parse(fs.readFileSync(resolvedServiceAccountPath, 'utf-8'));
-      adminApp = admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-        projectId: config.firebaseProjectId,
-      });
-      console.log(`[Firebase Admin] Initialized with Service Account for ${config.firebaseProjectId}`);
-    } else {
-      adminApp = admin.initializeApp({
-        projectId: config.firebaseProjectId,
-      });
-      console.log(`[Firebase Admin] Initialized with Project ID: ${config.firebaseProjectId}`);
-    }
-  } catch (err: any) {
-    console.warn(`[Firebase Admin] Init notice: ${err.message}`);
+  if (config.serviceAccountJson) {
+    const serviceAccount = parseServiceAccountJson(config.serviceAccountJson);
     adminApp = admin.initializeApp({
-      projectId: config.firebaseProjectId,
+      credential: admin.credential.cert(serviceAccount),
+      projectId: config.firebaseProjectId || (serviceAccount as any).project_id,
     });
+    console.log(`[Firebase Admin] Initialized from FIREBASE_SERVICE_ACCOUNT_JSON for ${config.firebaseProjectId}`);
+    return adminApp;
   }
 
+  const resolvedServiceAccountPath = resolveServiceAccountPath(config.serviceAccountPath);
+
+  if (resolvedServiceAccountPath) {
+    if (!fs.existsSync(resolvedServiceAccountPath)) {
+      throw new Error(`FIREBASE_SERVICE_ACCOUNT_KEY file not found at resolved path: ${resolvedServiceAccountPath}`);
+    }
+    const serviceAccount = JSON.parse(fs.readFileSync(resolvedServiceAccountPath, 'utf-8'));
+    adminApp = admin.initializeApp({
+      credential: admin.credential.cert(serviceAccount),
+      projectId: config.firebaseProjectId,
+    });
+    console.log(`[Firebase Admin] Initialized with Service Account file for ${config.firebaseProjectId}`);
+    return adminApp;
+  }
+
+  if (config.isProduction && !config.allowMock) {
+    throw new Error(
+      'Missing Firebase Admin credentials in production. Set FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_SERVICE_ACCOUNT_KEY).'
+    );
+  }
+
+  adminApp = admin.initializeApp({
+    projectId: config.firebaseProjectId,
+  });
+  console.log(`[Firebase Admin] Initialized with Project ID: ${config.firebaseProjectId}`);
   return adminApp;
 }
 
@@ -55,8 +100,8 @@ export async function verifyAuthToken(idToken: string): Promise<{ uid: string; e
     throw new Error('Missing authentication token.');
   }
 
-  // Handle local development/demo tokens
-  if (idToken.startsWith('mock_') || idToken.startsWith('demo_')) {
+  // Handle local development/demo tokens only outside production
+  if (!config.isProduction && (idToken.startsWith('mock_') || idToken.startsWith('demo_'))) {
     const parts = idToken.split('_');
     const uid = parts[1] || 'beekeeper_demo';
     return {

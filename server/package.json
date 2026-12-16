@@ -4,7 +4,7 @@
   "description": "Talk to HoneyChain AI Voice Support Backend",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-assets.js",
     "start": "node dist/index.js",
     "dev": "ts-node src/index.ts",
     "ingest": "ts-node src/rag/ingest.ts",

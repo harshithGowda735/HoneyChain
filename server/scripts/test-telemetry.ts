@@ -2,7 +2,7 @@ import assert from 'assert';
 import path from 'path';
 import admin from 'firebase-admin';
 import { config } from '../src/config';
-import { resolveServiceAccountPath } from '../src/services/firebase';
+import { resolveServiceAccountPath, parseServiceAccountJson } from '../src/services/firebase';
 import {
   validateDeviceApiKey,
   validateTelemetryPayload,
@@ -494,6 +494,35 @@ async function main() {
 
   await testScenario('Returns empty string for blank service-account path', () => {
     assert.strictEqual(resolveServiceAccountPath('   '), '');
+  });
+
+  await testScenario('Parses raw FIREBASE_SERVICE_ACCOUNT_JSON and normalizes newlines', () => {
+    const raw = JSON.stringify({
+      project_id: 'honeychain-fa9c9',
+      client_email: 'test@honeychain-fa9c9.iam.gserviceaccount.com',
+      private_key: '-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----',
+    });
+    const parsed: any = parseServiceAccountJson(raw);
+    assert.strictEqual(parsed.client_email, 'test@honeychain-fa9c9.iam.gserviceaccount.com');
+    assert(parsed.private_key.includes('\n'));
+  });
+
+  await testScenario('Parses base64-encoded FIREBASE_SERVICE_ACCOUNT_JSON', () => {
+    const raw = JSON.stringify({
+      project_id: 'honeychain-fa9c9',
+      client_email: 'test@honeychain-fa9c9.iam.gserviceaccount.com',
+      private_key: '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----',
+    });
+    const b64 = Buffer.from(raw, 'utf-8').toString('base64');
+    const parsed: any = parseServiceAccountJson(b64);
+    assert.strictEqual(parsed.client_email, 'test@honeychain-fa9c9.iam.gserviceaccount.com');
+  });
+
+  await testScenario('Rejects malformed FIREBASE_SERVICE_ACCOUNT_JSON without leaking input', () => {
+    assert.throws(
+      () => parseServiceAccountJson('secret_invalid_json_token'),
+      /FIREBASE_SERVICE_ACCOUNT_JSON/
+    );
   });
 
   console.log('\n======================================================');
