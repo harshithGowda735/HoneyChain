@@ -17,8 +17,8 @@
 
 // --- HoneyChain Express Ingestion Endpoint ---
 // IMPORTANT:
-// - Replace 192.168.1.50 with your computer's local LAN IPv4 address (run `ipconfig` on Windows).
-// - The backend server runs on port 3001 (server/src/config.ts).
+// - Production (Railway): "https://honeychain-production.up.railway.app/api/telemetry/reading"
+// - Local dev: replace 192.168.1.50 with your computer's LAN IPv4 (`ipconfig` on Windows).
 // - DO NOT use "localhost" or "127.0.0.1" (those refer to the ESP32 itself).
 #define BACKEND_URL        "http://192.168.1.50:3001/api/telemetry/reading"
 
@@ -42,7 +42,13 @@
 #define HX711_TARE_OFFSET        0L
 #define HX711_AUTO_TARE_ON_BOOT  false
 
-// --- Telemetry Reporting Interval ---
-#define REPORT_INTERVAL_MS 15000 // Send reading every 15 seconds
+// --- Telemetry Reporting Interval (30 seconds) ---
+#define TELEMETRY_INTERVAL_MS 30000UL // Send one combined reading every 30 seconds
+#define RETRY_INTERVAL_MS     5000UL  // Retry delay after transient HTTP/network failure
+#define MAX_RETRY_ATTEMPTS    2       // Max retries per reading before next 30s cycle
+
+// --- NTP Time Synchronization (UTC) ---
+#define NTP_SERVER_1 "pool.ntp.org"
+#define NTP_SERVER_2 "time.nist.gov"
 
 #endif // HONEYCHAIN_CONFIG_H

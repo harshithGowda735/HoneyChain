@@ -7,11 +7,11 @@ Simple, beginner-friendly ESP32 firmware for HoneyChain IoT telemetry integratio
 ## 1. Architecture
 
 ```text
-ESP32 + Sensors (DS18B20 + HX711)
-          ↓ Wi-Fi (HTTP POST)
-Existing HoneyChain Express Backend (port 3001)
-          ↓ Firebase Admin
-Cloud Firestore Database (`hives/{hiveId}`)
+ESP32 + Sensors (DS18B20 + HX711, 30s interval)
+          ↓ Wi-Fi (HTTPS/HTTP POST)
+HoneyChain Express Backend (Railway or local port 3001)
+          ↓ Firebase Admin (Atomic Batch)
+Cloud Firestore Database (`hives/{hiveId}` + `hives/{hiveId}/readings/{readingId}`)
           ↓ Firestore onSnapshot
 HoneyChain Expo Mobile Application (Live Telemetry)
 ```
@@ -90,11 +90,11 @@ In Arduino IDE, open `Tools -> Manage Libraries...` (or `Ctrl+Shift+I` / `Cmd+Sh
      #define WIFI_SSID      "Your_WiFi_SSID"
      #define WIFI_PASSWORD  "Your_WiFi_Password"
      ```
-   - Enter your computer's local LAN IP address for the backend (run `ipconfig` on Windows, e.g. `192.168.1.50`):
+   - Enter your Railway backend URL (or local LAN IP for local testing):
      ```c
-     #define BACKEND_URL    "http://192.168.1.50:3001/api/telemetry/reading"
+     #define BACKEND_URL    "https://honeychain-production.up.railway.app/api/telemetry/reading"
      ```
-     *(Do not use `localhost` or `127.0.0.1` — those refer to the ESP32 itself).*
+     *(Do not use `localhost` or `127.0.0.1` — those refer to the ESP32 itself. Reporting interval defaults to `TELEMETRY_INTERVAL_MS 30000UL` — 30 seconds).*
    - Set the `DEVICE_ID` to match the sensor ID registered for your hive in the HoneyChain mobile app (e.g. `HC-ESP32-001`).
    - Set `DEVICE_API_KEY` to match the `ESP32_API_KEY` configured in your backend `.env`.
 

@@ -131,6 +131,14 @@ function createMockFirestore(initialState?: {
         },
         async commit() {
           committedBatches.push({ sets, updates });
+          for (const s of sets) {
+            const match = /^hives\/([^/]+)\/readings\//.exec(s.ref?.path || '');
+            if (match) {
+              const targetHiveId = match[1];
+              if (!readings[targetHiveId]) readings[targetHiveId] = [];
+              readings[targetHiveId].push({ id: s.ref.id, data: s.data });
+            }
+          }
         },
       };
     },
@@ -523,6 +531,59 @@ async function main() {
       () => parseServiceAccountJson('secret_invalid_json_token'),
       /FIREBASE_SERVICE_ACCOUNT_JSON/
     );
+  });
+
+  // 6. 30-Second Sampling Schedule & Retry Idempotency
+  console.log('\n--- 6. 30-Second Sampling Schedule & Retry Idempotency ---');
+
+  await testScenario('Ingests 30s-interval readings without humidity and rejects retry duplicate', async () => {
+    const db = createMockFirestore({
+      hives: [{ id: 'hive_30s', data: { name: '30s Test Hive', sensorDeviceId: 'HC-ESP32-30S' } }],
+      readings: { hive_30s: [] },
+    });
+
+    const t0 = new Date('2026-12-16T12:00:00Z');
+    const t1 = new Date(t0.getTime() + 30000);
+
+    const r0 = await processTelemetryIngestion(
+      { deviceId: 'HC-ESP32-30S', temperature: 34.2, weight: 18.5, timestamp: t0.toISOString() },
+      db as any
+    );
+    assert.strictEqual(r0.success, true);
+    assert.strictEqual(r0.metrics.humidity, undefined);
+
+    const r1 = await processTelemetryIngestion(
+      { deviceId: 'HC-ESP32-30S', temperature: 34.3, weight: 18.55, timestamp: t1.toISOString() },
+      db as any
+    );
+    assert.strictEqual(r1.success, true);
+    assert.strictEqual(db._getCommittedBatches().length, 2);
+    assert.strictEqual(db._getCommittedBatches()[1].sets.length, 1);
+    assert.strictEqual(db._getCommittedBatches()[1].updates.length, 1);
+
+    // Simulate ESP32 retry with identical timestamp after transient network error
+    await assert.rejects(
+      () =>
+        processTelemetryIngestion(
+          { deviceId: 'HC-ESP32-30S', temperature: 34.3, weight: 18.55, timestamp: t1.toISOString() },
+          db as any
+        ),
+      DuplicateReadingError
+    );
+    assert.strictEqual(db._getCommittedBatches().length, 2);
+  });
+
+  await testScenario('Firmware config & sketch define TELEMETRY_INTERVAL_MS = 30000 and millis() loop', () => {
+    const fs = require('fs');
+    const configPath = path.resolve(__dirname, '..', '..', 'firmware', 'esp32_telemetry', 'config.example.h');
+    const inoPath = path.resolve(__dirname, '..', '..', 'firmware', 'esp32_telemetry', 'esp32_telemetry.ino');
+    const cfgSrc = fs.readFileSync(configPath, 'utf-8');
+    const inoSrc = fs.readFileSync(inoPath, 'utf-8');
+
+    assert(/#define\s+TELEMETRY_INTERVAL_MS\s+30000UL/.test(cfgSrc));
+    assert(/millis\(\)/.test(inoSrc));
+    assert(/TELEMETRY_INTERVAL_MS/.test(inoSrc));
+    assert(!/delay\(REPORT_INTERVAL_MS\)/.test(inoSrc));
   });
 
   console.log('\n======================================================');

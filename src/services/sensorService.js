@@ -184,15 +184,13 @@ export async function getRecentHiveReadings(hiveId, uid, limitCount = 50) {
     );
 
     const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const remote = snapshot.docs.map((docSnap) => ({
-        id: docSnap.id,
-        ...docSnap.data(),
-      }));
-      await saveLocalReadings(hiveId, remote);
-      return remote;
-    }
-  } catch (err) {
+    const remote = snapshot.docs.map((docSnap) => ({
+      id: docSnap.id,
+      ...docSnap.data(),
+    }));
+    await saveLocalReadings(hiveId, remote);
+    return remote;
+  } catch (_err) {
     // Return cached readings on permission/network error
     if (localReadings.length > 0) {
       return localReadings;
