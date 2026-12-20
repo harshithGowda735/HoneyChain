@@ -17,6 +17,7 @@ import {
   OutOfOrderReadingError,
   AmbiguousDeviceMappingError,
 } from './services/telemetryIngest';
+import { createTelemetryRateLimiter } from './middleware/telemetryRateLimit';
 
 // Fail loudly at startup if required keys are missing (unless ALLOW_MOCK=true)
 validateStartupConfig();
@@ -200,9 +201,12 @@ app.post(
   }
 );
 
-// 5. Secure ESP32 Hardware Telemetry Ingestion Endpoint
+// 5. Secure ESP32 Hardware Telemetry Ingestion Endpoint (with per-device/IP rate limiting)
+const telemetryRateLimiter = createTelemetryRateLimiter();
+
 app.post(
   '/api/telemetry/reading',
+  telemetryRateLimiter,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const deviceKey = (req.header('X-Device-Key') || req.header('x-device-key'))?.trim();

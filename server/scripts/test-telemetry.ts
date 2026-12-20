@@ -7,12 +7,14 @@ import {
   validateDeviceApiKey,
   validateTelemetryPayload,
   processTelemetryIngestion,
+  buildDeterministicReadingId,
   TelemetryValidationError,
   DeviceNotFoundError,
   DuplicateReadingError,
   OutOfOrderReadingError,
   AmbiguousDeviceMappingError,
 } from '../src/services/telemetryIngest';
+import { createTelemetryRateLimiter } from '../src/middleware/telemetryRateLimit';
 
 // Configure test ESP32 API Key
 config.esp32ApiKey = 'test_esp32_secret_key_12345';
@@ -38,9 +40,11 @@ async function testScenario(name: string, fn: () => Promise<void> | void) {
 function createMockFirestore(initialState?: {
   hives?: Array<{ id: string; data: Record<string, any> }>;
   readings?: Record<string, Array<{ id: string; data: Record<string, any> }>>;
+  failTransactionError?: Error;
 }) {
-  const hives = initialState?.hives || [];
+  const hives = (initialState?.hives || []).map((h) => ({ id: h.id, data: { ...h.data } }));
   const readings = initialState?.readings || {};
+  let stateVersion = 0;
 
   const committedBatches: Array<{
     sets: Array<{ ref: any; data: any }>;
@@ -62,7 +66,7 @@ function createMockFirestore(initialState?: {
                       empty: sliced.length === 0,
                       docs: sliced.map((m) => ({
                         id: m.id,
-                        data: () => m.data,
+                        data: () => ({ ...m.data }),
                       })),
                     };
                   },
@@ -73,12 +77,34 @@ function createMockFirestore(initialState?: {
           doc(hiveId: string) {
             return {
               id: hiveId,
+              path: `hives/${hiveId}`,
+              async get() {
+                const found = hives.find((h) => h.id === hiveId);
+                return {
+                  id: hiveId,
+                  exists: Boolean(found),
+                  data: () => (found ? { ...found.data } : undefined),
+                };
+              },
               collection(subCol: string) {
                 if (subCol === 'readings') {
                   return {
-                    doc(_readingId?: string) {
-                      const id = `mock_reading_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-                      return { id, path: `hives/${hiveId}/readings/${id}` };
+                    doc(readingId?: string) {
+                      const id =
+                        readingId ||
+                        `mock_reading_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+                      return {
+                        id,
+                        path: `hives/${hiveId}/readings/${id}`,
+                        async get() {
+                          const found = (readings[hiveId] || []).find((r) => r.id === id);
+                          return {
+                            id,
+                            exists: Boolean(found),
+                            data: () => (found ? { ...found.data } : undefined),
+                          };
+                        },
+                      };
                     },
                     orderBy(orderField: string, direction: 'asc' | 'desc') {
                       return {
@@ -95,11 +121,12 @@ function createMockFirestore(initialState?: {
                                   : new Date(b.data[orderField]).getTime();
                                 return direction === 'desc' ? tB - tA : tA - tB;
                               });
+                              const sliced = _n ? list.slice(0, _n) : list;
                               return {
-                                empty: list.length === 0,
-                                docs: list.map((item) => ({
+                                empty: sliced.length === 0,
+                                docs: sliced.map((item) => ({
                                   id: item.id,
-                                  data: () => item.data,
+                                  data: () => ({ ...item.data }),
                                 })),
                               };
                             },
@@ -118,38 +145,73 @@ function createMockFirestore(initialState?: {
       throw new Error(`Unexpected collection: ${colName}`);
     },
 
-    batch() {
-      const sets: Array<{ ref: any; data: any }> = [];
-      const updates: Array<{ ref: any; data: any }> = [];
+    async runTransaction<T>(updateFn: (tx: any) => Promise<T>): Promise<T> {
+      const maxAttempts = 5;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const readVersion = stateVersion;
+        const sets: Array<{ ref: any; data: any }> = [];
+        const updates: Array<{ ref: any; data: any }> = [];
 
-      return {
-        set(ref: any, data: any) {
-          sets.push({ ref, data });
-        },
-        update(ref: any, data: any) {
-          updates.push({ ref, data });
-        },
-        async commit() {
-          committedBatches.push({ sets, updates });
-          for (const s of sets) {
-            const match = /^hives\/([^/]+)\/readings\//.exec(s.ref?.path || '');
-            if (match) {
-              const targetHiveId = match[1];
-              if (!readings[targetHiveId]) readings[targetHiveId] = [];
-              readings[targetHiveId].push({ id: s.ref.id, data: s.data });
+        const tx = {
+          async get(refOrQuery: any) {
+            // Yield microtask so concurrent Promise.all callers overlap their reads
+            await Promise.resolve();
+            return refOrQuery.get();
+          },
+          set(ref: any, data: any) {
+            sets.push({ ref, data });
+          },
+          update(ref: any, data: any) {
+            updates.push({ ref, data });
+          },
+        };
+
+        const result = await updateFn(tx);
+
+        if (initialState?.failTransactionError) {
+          throw initialState.failTransactionError;
+        }
+
+        // Optimistic concurrency check: retry if another transaction committed since our reads
+        if (readVersion !== stateVersion) {
+          continue;
+        }
+
+        stateVersion += 1;
+        committedBatches.push({ sets, updates });
+        for (const s of sets) {
+          const match = /^hives\/([^/]+)\/readings\//.exec(s.ref?.path || '');
+          if (match) {
+            const targetHiveId = match[1];
+            if (!readings[targetHiveId]) readings[targetHiveId] = [];
+            readings[targetHiveId].push({ id: s.ref.id, data: s.data });
+          }
+        }
+        for (const u of updates) {
+          const match = /^hives\/([^/]+)$/.exec(u.ref?.path || '');
+          if (match) {
+            const targetHive = hives.find((h) => h.id === match[1]);
+            if (targetHive) {
+              Object.assign(targetHive.data, u.data);
             }
           }
-        },
-      };
+        }
+        return result;
+      }
+      throw new Error('Transaction aborted after max retries due to contention.');
     },
 
     _getCommittedBatches() {
       return committedBatches;
     },
+    _getReadings(hiveId: string) {
+      return readings[hiveId] || [];
+    },
   };
 
   return mockDb as unknown as admin.firestore.Firestore & {
     _getCommittedBatches(): typeof committedBatches;
+    _getReadings(hiveId: string): Array<{ id: string; data: Record<string, any> }>;
   };
 }
 
@@ -711,6 +773,152 @@ async function main() {
     assert(/#define\s+TELEMETRY_INTERVAL_MS\s+30000UL/.test(cfg));
     assert(/millis\(\)/.test(ino));
     assert(!/"weight"/.test(ino));
+  });
+
+  // 8. Concurrent Firestore Transaction Tests
+  console.log('\n--- 8. Concurrent Firestore Transaction Protection ---');
+
+  await testScenario('Concurrent identical timestamps: only 1 succeeds, 1 throws DuplicateReadingError', async () => {
+    const db = createMockFirestore({
+      hives: [{ id: 'hive_conc_dup', data: { name: 'Conc Hive', sensorDeviceId: 'ESP32-CONC-1' } }],
+      readings: { hive_conc_dup: [] },
+    });
+
+    const ts = '2026-12-20T10:00:00.000Z';
+    const results = await Promise.allSettled([
+      processTelemetryIngestion({ deviceId: 'ESP32-CONC-1', temperature: 34.5, weight: 21.0, timestamp: ts }, db as any),
+      processTelemetryIngestion({ deviceId: 'ESP32-CONC-1', temperature: 34.5, weight: 21.0, timestamp: ts }, db as any),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+
+    assert.strictEqual(fulfilled.length, 1);
+    assert.strictEqual(rejected.length, 1);
+    assert(rejected[0].reason instanceof DuplicateReadingError);
+    assert.strictEqual(db._getReadings('hive_conc_dup').length, 1);
+    assert.strictEqual(
+      db._getReadings('hive_conc_dup')[0].id,
+      buildDeterministicReadingId('ESP32-CONC-1', new Date(ts).getTime())
+    );
+  });
+
+  await testScenario('Concurrent chronological readings serialize safely without stale parent overwrite', async () => {
+    const db = createMockFirestore({
+      hives: [{ id: 'hive_conc_order', data: { name: 'Order Hive', sensorDeviceId: 'ESP32-CONC-2' } }],
+      readings: { hive_conc_order: [] },
+    });
+
+    const t1 = '2026-12-20T10:00:00.000Z';
+    const t2 = '2026-12-20T10:00:30.000Z';
+
+    // Submit t2 and t1 concurrently; whichever commits first wins, and if t2 wins, t1 is rejected as out-of-order
+    const results = await Promise.allSettled([
+      processTelemetryIngestion({ deviceId: 'ESP32-CONC-2', temperature: 35.0, weight: 22.0, timestamp: t2 }, db as any),
+      processTelemetryIngestion({ deviceId: 'ESP32-CONC-2', temperature: 34.0, weight: 21.5, timestamp: t1 }, db as any),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    assert(fulfilled.length >= 1);
+    const batches = db._getCommittedBatches();
+    const lastBatch = batches[batches.length - 1];
+    // Final parent hive update must always be t2 (never stale t1 overwriting t2)
+    assert.strictEqual(lastBatch.updates[0].data.temperature, 35.0);
+  });
+
+  await testScenario('Failed transaction leaves Firestore readings and hive untouched', async () => {
+    const db = createMockFirestore({
+      hives: [{ id: 'hive_tx_fail', data: { name: 'Fail Hive', sensorDeviceId: 'ESP32-FAIL-1', temperature: 32.0 } }],
+      readings: { hive_tx_fail: [] },
+      failTransactionError: new Error('Simulated Firestore transaction abort'),
+    });
+
+    await assert.rejects(
+      () =>
+        processTelemetryIngestion(
+          { deviceId: 'ESP32-FAIL-1', temperature: 36.0, weight: 20.0, timestamp: '2026-12-20T10:05:00Z' },
+          db as any
+        ),
+      /Simulated Firestore transaction abort/
+    );
+    assert.strictEqual(db._getCommittedBatches().length, 0);
+    assert.strictEqual(db._getReadings('hive_tx_fail').length, 0);
+  });
+
+  // 9. Telemetry API Rate Limiting Tests
+  console.log('\n--- 9. Telemetry API Rate Limiting ---');
+
+  function invokeLimiter(
+    limiter: ReturnType<typeof createTelemetryRateLimiter>,
+    opts: { deviceKey?: string; deviceId?: string; ip?: string }
+  ) {
+    let statusCode = 200;
+    let jsonBody: any = null;
+    const headers: Record<string, string> = {};
+    let nextCalled = false;
+
+    const req: any = {
+      ip: opts.ip || '10.0.0.1',
+      body: opts.deviceId !== undefined ? { deviceId: opts.deviceId } : {},
+      header: (name: string) => (name.toLowerCase() === 'x-device-key' ? opts.deviceKey : undefined),
+    };
+    const res: any = {
+      setHeader(k: string, v: string) {
+        headers[k] = v;
+      },
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(body: any) {
+        jsonBody = body;
+        return this;
+      },
+    };
+    limiter(req, res, () => {
+      nextCalled = true;
+    });
+    return { statusCode, jsonBody, headers, nextCalled };
+  }
+
+  await testScenario('Allows normal 30s telemetry and returns 429 on excess per-device requests', () => {
+    let now = 1_700_000_000_000;
+    const limiter = createTelemetryRateLimiter({
+      windowMs: 60_000,
+      maxPerDevice: 3,
+      maxPerIp: 5,
+      nowFn: () => now,
+    });
+
+    // Normal 30s cadence (2 requests in 60s) passes
+    assert.strictEqual(invokeLimiter(limiter, { deviceKey: 'test_esp32_secret_key_12345', deviceId: 'ESP32-A', ip: '10.0.0.5' }).nextCalled, true);
+    now += 30_000;
+    assert.strictEqual(invokeLimiter(limiter, { deviceKey: 'test_esp32_secret_key_12345', deviceId: 'ESP32-A', ip: '10.0.0.5' }).nextCalled, true);
+
+    // 3rd request allowed, 4th blocked with 429
+    assert.strictEqual(invokeLimiter(limiter, { deviceKey: 'test_esp32_secret_key_12345', deviceId: 'ESP32-A', ip: '10.0.0.5' }).nextCalled, true);
+    const blocked = invokeLimiter(limiter, { deviceKey: 'test_esp32_secret_key_12345', deviceId: 'ESP32-A', ip: '10.0.0.5' });
+    assert.strictEqual(blocked.nextCalled, false);
+    assert.strictEqual(blocked.statusCode, 429);
+    assert(blocked.headers['Retry-After']);
+
+    // Second legitimate device behind the SAME shared IP operates independently
+    const deviceB = invokeLimiter(limiter, { deviceKey: 'test_esp32_secret_key_12345', deviceId: 'ESP32-B', ip: '10.0.0.5' });
+    assert.strictEqual(deviceB.nextCalled, true);
+  });
+
+  await testScenario('Unauthenticated rotating deviceId requests are rate-limited by IP', () => {
+    const limiter = createTelemetryRateLimiter({
+      windowMs: 60_000,
+      maxPerDevice: 10,
+      maxPerIp: 2,
+    });
+
+    assert.strictEqual(invokeLimiter(limiter, { deviceKey: 'wrong_key', deviceId: 'SPOOF-1', ip: '192.168.1.99' }).nextCalled, true);
+    assert.strictEqual(invokeLimiter(limiter, { deviceKey: 'wrong_key', deviceId: 'SPOOF-2', ip: '192.168.1.99' }).nextCalled, true);
+    const blocked = invokeLimiter(limiter, { deviceKey: 'wrong_key', deviceId: 'SPOOF-3', ip: '192.168.1.99' });
+    assert.strictEqual(blocked.nextCalled, false);
+    assert.strictEqual(blocked.statusCode, 429);
   });
 
   console.log('\n======================================================');

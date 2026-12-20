@@ -57,6 +57,9 @@ export const config = {
     .split(',')
     .map((s: string) => s.trim())
     .filter(Boolean),
+  telemetryRateLimitWindowMs: parseInt(process.env.TELEMETRY_RATE_LIMIT_WINDOW_MS || '60000', 10),
+  telemetryRateLimitMax: parseInt(process.env.TELEMETRY_RATE_LIMIT_MAX || '10', 10),
+  telemetryUnauthRateLimitMax: parseInt(process.env.TELEMETRY_UNAUTH_RATE_LIMIT_MAX || '20', 10),
 };
 
 export function validateStartupConfig(): void {

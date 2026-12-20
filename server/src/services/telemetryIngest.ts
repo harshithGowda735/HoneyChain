@@ -207,8 +207,21 @@ export function validateTelemetryPayload(raw: any): ValidatedTelemetryData {
   };
 }
 
+function extractTimestampMs(rawTs: any): number {
+  if (!rawTs) return 0;
+  if (typeof rawTs?.toMillis === 'function') return rawTs.toMillis();
+  if (typeof rawTs?.seconds === 'number') return rawTs.seconds * 1000;
+  const ms = new Date(rawTs).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+export function buildDeterministicReadingId(deviceId: string, recordedAtMs: number): string {
+  return `${deviceId.replace(/:/g, '-')}_${recordedAtMs}`;
+}
+
 /**
- * Ingests validated ESP32 telemetry into Firestore with atomic consistency.
+ * Ingests validated ESP32 telemetry into Firestore using a transaction
+ * for atomic duplicate/out-of-order protection and parent hive updates.
  *
  * @param payload Raw payload from HTTP request
  * @param firestoreInstance Optional injected Firestore (for mocking in unit tests)
@@ -266,28 +279,32 @@ export async function processTelemetryIngestion(
 
   const hiveId = targetHiveDoc.id;
   const hiveData = targetHiveDoc.data() || {};
-
-  // 3. Out-of-order & Duplicate Check against latest reading
-  const latestReadingsSnap = await db
-    .collection('hives')
-    .doc(hiveId)
+  const incomingMs = validated.recordedAt.getTime();
+  const hiveRef = db.collection('hives').doc(hiveId);
+  const readingId = buildDeterministicReadingId(validated.deviceId, incomingMs);
+  const readingRef = hiveRef.collection('readings').doc(readingId);
+  const latestReadingsQuery = hiveRef
     .collection('readings')
     .orderBy('recordedAt', 'desc')
-    .limit(1)
-    .get();
+    .limit(1);
 
-  if (!latestReadingsSnap.empty) {
-    const latestDoc = latestReadingsSnap.docs[0].data();
-    let latestMs = 0;
-    if (latestDoc.recordedAt?.toMillis) {
-      latestMs = latestDoc.recordedAt.toMillis();
-    } else if (latestDoc.recordedAt?.seconds) {
-      latestMs = latestDoc.recordedAt.seconds * 1000;
-    } else if (latestDoc.recordedAt) {
-      latestMs = new Date(latestDoc.recordedAt).getTime();
+  // 3. Atomic Firestore Transaction: duplicate, out-of-order, and parent hive update
+  await db.runTransaction(async (tx) => {
+    const [hiveSnap, existingReadingSnap, latestReadingsSnap] = await Promise.all([
+      tx.get(hiveRef),
+      tx.get(readingRef),
+      tx.get(latestReadingsQuery),
+    ]);
+
+    if (existingReadingSnap.exists) {
+      throw new DuplicateReadingError(validated.recordedAt);
     }
 
-    const incomingMs = validated.recordedAt.getTime();
+    const hiveLastMs = extractTimestampMs(hiveSnap.data()?.lastReadingAt);
+    const subcolLastMs = !latestReadingsSnap.empty
+      ? extractTimestampMs(latestReadingsSnap.docs[0].data()?.recordedAt)
+      : 0;
+    const latestMs = Math.max(hiveLastMs, subcolLastMs);
 
     if (latestMs > 0) {
       if (incomingMs === latestMs) {
@@ -297,52 +314,46 @@ export async function processTelemetryIngestion(
         throw new OutOfOrderReadingError(validated.recordedAt, new Date(latestMs));
       }
     }
-  }
 
-  // 4. Batched Firestore Write for Atomic Consistency
-  const batch = db.batch();
+    // A. Subcollection: hives/{hiveId}/readings/{deterministicReadingId}
+    const readingData: Record<string, any> = {
+      id: readingRef.id,
+      temperature: validated.temperature,
+      weight: validated.weight !== undefined ? validated.weight : null,
+      humidity: validated.humidity !== undefined ? validated.humidity : null,
+      batteryLevel: validated.batteryLevel !== undefined ? validated.batteryLevel : null,
+      source: 'esp32',
+      deviceId: validated.deviceId,
+      recordedAt: admin.firestore.Timestamp.fromDate(validated.recordedAt),
+      receivedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    tx.set(readingRef, readingData);
 
-  // A. Subcollection: hives/{hiveId}/readings/{readingId}
-  const readingRef = db.collection('hives').doc(hiveId).collection('readings').doc();
-  const readingData: Record<string, any> = {
-    id: readingRef.id,
-    temperature: validated.temperature,
-    weight: validated.weight !== undefined ? validated.weight : null,
-    humidity: validated.humidity !== undefined ? validated.humidity : null,
-    batteryLevel: validated.batteryLevel !== undefined ? validated.batteryLevel : null,
-    source: 'esp32',
-    deviceId: validated.deviceId,
-    recordedAt: admin.firestore.Timestamp.fromDate(validated.recordedAt),
-    receivedAt: admin.firestore.FieldValue.serverTimestamp(),
-  };
-  batch.set(readingRef, readingData);
+    // B. Parent Hive Document: hives/{hiveId}
+    const hiveUpdateData: Record<string, any> = {
+      temperature: validated.temperature,
+      lastReadingAt: admin.firestore.Timestamp.fromDate(validated.recordedAt),
+      lastPingAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
 
-  // B. Parent Hive Document: hives/{hiveId}
-  const hiveUpdateData: Record<string, any> = {
-    temperature: validated.temperature,
-    lastReadingAt: admin.firestore.Timestamp.fromDate(validated.recordedAt),
-    lastPingAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  };
+    // Only update weight if supplied by hardware (never overwrite existing weight with null/0)
+    if (validated.weight !== undefined) {
+      hiveUpdateData.weight = validated.weight;
+    }
 
-  // Only update weight if supplied by hardware (never overwrite existing weight with null/0)
-  if (validated.weight !== undefined) {
-    hiveUpdateData.weight = validated.weight;
-  }
+    // Only update humidity if supplied by hardware
+    if (validated.humidity !== undefined) {
+      hiveUpdateData.humidity = validated.humidity;
+    }
 
-  // Only update humidity if supplied by hardware
-  if (validated.humidity !== undefined) {
-    hiveUpdateData.humidity = validated.humidity;
-  }
+    // Update battery level if supplied by hardware
+    if (validated.batteryLevel !== undefined) {
+      hiveUpdateData.battery = validated.batteryLevel;
+    }
 
-  // Update battery level if supplied by hardware
-  if (validated.batteryLevel !== undefined) {
-    hiveUpdateData.battery = validated.batteryLevel;
-  }
-
-  batch.update(db.collection('hives').doc(hiveId), hiveUpdateData);
-
-  await batch.commit();
+    tx.update(hiveRef, hiveUpdateData);
+  });
 
   return {
     success: true,
