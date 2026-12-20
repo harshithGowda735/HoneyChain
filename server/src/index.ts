@@ -206,7 +206,7 @@ app.post(
   async (req: Request, res: Response): Promise<void> => {
     try {
       const deviceKey = (req.header('X-Device-Key') || req.header('x-device-key'))?.trim();
-      if (!validateDeviceApiKey(deviceKey)) {
+      if (!validateDeviceApiKey(deviceKey, req.body?.deviceId)) {
         res.status(401).json({
           success: false,
           error: 'Unauthorized hardware device: missing or invalid X-Device-Key.',

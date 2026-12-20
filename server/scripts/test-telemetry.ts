@@ -1,7 +1,7 @@
 import assert from 'assert';
 import path from 'path';
 import admin from 'firebase-admin';
-import { config } from '../src/config';
+import { config, validateStartupConfig } from '../src/config';
 import { resolveServiceAccountPath, parseServiceAccountJson } from '../src/services/firebase';
 import {
   validateDeviceApiKey,
@@ -209,10 +209,16 @@ async function main() {
     assert.throws(() => validateTelemetryPayload({ deviceId: 'ESP32-01', temperature: 65.0, weight: 25.0 }), TelemetryValidationError);
   });
 
-  await testScenario('Rejects missing or invalid weight', () => {
-    assert.throws(() => validateTelemetryPayload({ deviceId: 'ESP32-01', temperature: 34.5 }), TelemetryValidationError);
+  await testScenario('Rejects invalid weight when supplied', () => {
     assert.throws(() => validateTelemetryPayload({ deviceId: 'ESP32-01', temperature: 34.5, weight: '25.0' }), TelemetryValidationError);
     assert.throws(() => validateTelemetryPayload({ deviceId: 'ESP32-01', temperature: 34.5, weight: NaN }), TelemetryValidationError);
+  });
+
+  await testScenario('Accepts temperature-only payload without weight', () => {
+    const validated = validateTelemetryPayload({ deviceId: 'HC-WOKWI-TEST-01', temperature: 34.5 });
+    assert.strictEqual(validated.deviceId, 'HC-WOKWI-TEST-01');
+    assert.strictEqual(validated.temperature, 34.5);
+    assert.strictEqual(validated.weight, undefined);
   });
 
   await testScenario('Rejects weight outside scale range (0.0 kg to 250.0 kg)', () => {
@@ -584,6 +590,127 @@ async function main() {
     assert(/millis\(\)/.test(inoSrc));
     assert(/TELEMETRY_INTERVAL_MS/.test(inoSrc));
     assert(!/delay\(REPORT_INTERVAL_MS\)/.test(inoSrc));
+  });
+
+  // 7. Wokwi Temperature-Only Telemetry & Test Device Credentials
+  console.log('\n--- 7. Wokwi Temperature-Only Telemetry & Test Credentials ---');
+
+  await testScenario('Dedicated ESP32_TEST_API_KEY authorizes only explicit ESP32_TEST_DEVICE_IDS', () => {
+    const prevTestKey = config.esp32TestApiKey;
+    const prevTestIds = [...config.esp32TestDeviceIds];
+    try {
+      config.esp32TestApiKey = 'wokwi_test_only_secret_999';
+      config.esp32TestDeviceIds = [];
+      assert.strictEqual(validateDeviceApiKey('wokwi_test_only_secret_999', 'HC-WOKWI-TEST-01'), false);
+
+      config.esp32TestDeviceIds = ['HC-WOKWI-TEST-01'];
+      assert.strictEqual(validateDeviceApiKey('wokwi_test_only_secret_999', 'HC-WOKWI-TEST-01'), true);
+      assert.strictEqual(validateDeviceApiKey('wokwi_test_only_secret_999', 'HC-WOKWI-OTHER'), false);
+      assert.strictEqual(validateDeviceApiKey('wokwi_test_only_secret_999', 'ESP32-PROD-01'), false);
+      assert.strictEqual(validateDeviceApiKey('wokwi_test_only_secret_999'), false);
+    } finally {
+      config.esp32TestApiKey = prevTestKey;
+      config.esp32TestDeviceIds = prevTestIds;
+    }
+  });
+
+  await testScenario('Startup validation supports test-only deployment and preserves production rules', () => {
+    const snapshot = {
+      isProduction: config.isProduction,
+      allowMock: config.allowMock,
+      groqApiKey: config.groqApiKey,
+      geminiApiKey: config.geminiApiKey,
+      esp32ApiKey: config.esp32ApiKey,
+      esp32TestApiKey: config.esp32TestApiKey,
+      esp32TestDeviceIds: [...config.esp32TestDeviceIds],
+      serviceAccountJson: config.serviceAccountJson,
+      serviceAccountPath: config.serviceAccountPath,
+    };
+
+    try {
+      config.isProduction = true;
+      config.allowMock = false;
+      config.groqApiKey = 'test_groq_key';
+      config.geminiApiKey = 'test_gemini_key';
+      config.serviceAccountJson = '{"client_email":"a@b.iam.gserviceaccount.com","private_key":"k"}';
+      config.serviceAccountPath = '';
+
+      // 1. Production requires ESP32_API_KEY when no test key is set
+      config.esp32ApiKey = '';
+      config.esp32TestApiKey = '';
+      config.esp32TestDeviceIds = [];
+      assert.throws(() => validateStartupConfig(), /ESP32_API_KEY/);
+
+      // 2. Production passes with ESP32_API_KEY
+      config.esp32ApiKey = 'prod_key';
+      validateStartupConfig();
+
+      // 3. Test-only mode fails if ESP32_TEST_DEVICE_IDS is empty
+      config.esp32ApiKey = '';
+      config.esp32TestApiKey = 'wokwi_test_key';
+      config.esp32TestDeviceIds = [];
+      assert.throws(() => validateStartupConfig(), /ESP32_TEST_DEVICE_IDS/);
+
+      // 4. Test-only mode passes with ESP32_TEST_API_KEY + ESP32_TEST_DEVICE_IDS
+      config.esp32TestDeviceIds = ['HC-WOKWI-TEST-01'];
+      validateStartupConfig();
+
+      // 5. GROQ_API_KEY and GEMINI_API_KEY remain required in test-only mode
+      config.groqApiKey = '';
+      assert.throws(() => validateStartupConfig(), /GROQ_API_KEY/);
+      config.groqApiKey = 'test_groq_key';
+      config.geminiApiKey = '';
+      assert.throws(() => validateStartupConfig(), /GEMINI_API_KEY/);
+    } finally {
+      config.isProduction = snapshot.isProduction;
+      config.allowMock = snapshot.allowMock;
+      config.groqApiKey = snapshot.groqApiKey;
+      config.geminiApiKey = snapshot.geminiApiKey;
+      config.esp32ApiKey = snapshot.esp32ApiKey;
+      config.esp32TestApiKey = snapshot.esp32TestApiKey;
+      config.esp32TestDeviceIds = snapshot.esp32TestDeviceIds;
+      config.serviceAccountJson = snapshot.serviceAccountJson;
+      config.serviceAccountPath = snapshot.serviceAccountPath;
+    }
+  });
+
+  await testScenario('Temperature-only ingestion stores weight: null and preserves existing hive weight', async () => {
+    const db = createMockFirestore({
+      hives: [{ id: 'hive_wokwi', data: { name: 'Wokwi Test Hive', sensorDeviceId: 'HC-WOKWI-TEST-01', weight: 22.4 } }],
+      readings: { hive_wokwi: [] },
+    });
+
+    const result = await processTelemetryIngestion(
+      { deviceId: 'HC-WOKWI-TEST-01', temperature: 34.75, timestamp: '2026-12-20T12:00:00Z' },
+      db as any
+    );
+
+    assert.strictEqual(result.success, true);
+    assert.strictEqual(result.metrics.temperature, 34.75);
+    assert.strictEqual(result.metrics.weight, undefined);
+
+    const batches = db._getCommittedBatches();
+    assert.strictEqual(batches.length, 1);
+    assert.strictEqual(batches[0].sets[0].data.weight, null);
+    assert.strictEqual(batches[0].updates[0].data.temperature, 34.75);
+    assert.strictEqual('weight' in batches[0].updates[0].data, false);
+  });
+
+  await testScenario('Wokwi project files configure DS18B20 GPIO 4, Wokwi-GUEST, and 30s loop', () => {
+    const fs = require('fs');
+    const wokwiDir = path.resolve(__dirname, '..', '..', 'firmware', 'wokwi_telemetry');
+    const diagram = JSON.parse(fs.readFileSync(path.join(wokwiDir, 'diagram.json'), 'utf-8'));
+    const cfg = fs.readFileSync(path.join(wokwiDir, 'config.example.h'), 'utf-8');
+    const ino = fs.readFileSync(path.join(wokwiDir, 'wokwi_telemetry.ino'), 'utf-8');
+
+    assert(diagram.parts.some((p: any) => p.type === 'board-esp32-devkit-v1'));
+    assert(diagram.parts.some((p: any) => p.type === 'wokwi-ds18b20'));
+    assert(diagram.connections.some((c: any) => c[0] === 'temp1:DQ' && c[1] === 'esp:D4'));
+    assert(/#define\s+WIFI_SSID\s+"Wokwi-GUEST"/.test(cfg));
+    assert(/#define\s+PIN_DS18B20_DATA\s+4/.test(cfg));
+    assert(/#define\s+TELEMETRY_INTERVAL_MS\s+30000UL/.test(cfg));
+    assert(/millis\(\)/.test(ino));
+    assert(!/"weight"/.test(ino));
   });
 
   console.log('\n======================================================');
