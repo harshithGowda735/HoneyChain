@@ -51,19 +51,10 @@ export class AmbiguousDeviceMappingError extends Error {
   }
 }
 
-/**
- * Validates the X-Device-Key header using timing-safe comparison.
- * Never logs the API key or leaks length differences via early exit timing.
- */
-export function validateDeviceApiKey(clientKey: string | undefined | null): boolean {
-  if (!config.esp32ApiKey || !clientKey || typeof clientKey !== 'string') {
-    return false;
-  }
+function timingSafeEqualStrings(expected: string, actual: string): boolean {
+  const expectedBuffer = Buffer.from(expected, 'utf-8');
+  const actualBuffer = Buffer.from(actual, 'utf-8');
 
-  const expectedBuffer = Buffer.from(config.esp32ApiKey, 'utf-8');
-  const actualBuffer = Buffer.from(clientKey, 'utf-8');
-
-  // Length mismatch check with constant-time dummy comparison to mitigate timing leak
   if (expectedBuffer.length !== actualBuffer.length) {
     crypto.timingSafeEqual(expectedBuffer, expectedBuffer);
     return false;
@@ -72,10 +63,45 @@ export function validateDeviceApiKey(clientKey: string | undefined | null): bool
   return crypto.timingSafeEqual(expectedBuffer, actualBuffer);
 }
 
+function isAllowedTestDeviceId(deviceId: unknown): boolean {
+  if (typeof deviceId !== 'string') return false;
+  const trimmed = deviceId.trim();
+  if (!trimmed || config.esp32TestDeviceIds.length === 0) return false;
+  return config.esp32TestDeviceIds.includes(trimmed);
+}
+
+/**
+ * Validates the X-Device-Key header using timing-safe comparison.
+ * Production ESP32_API_KEY is valid for any device; ESP32_TEST_API_KEY is
+ * restricted exclusively to dedicated test device IDs.
+ */
+export function validateDeviceApiKey(
+  clientKey: string | undefined | null,
+  deviceId?: unknown
+): boolean {
+  if (!clientKey || typeof clientKey !== 'string') {
+    return false;
+  }
+
+  if (config.esp32ApiKey && timingSafeEqualStrings(config.esp32ApiKey, clientKey)) {
+    return true;
+  }
+
+  if (
+    config.esp32TestApiKey &&
+    isAllowedTestDeviceId(deviceId) &&
+    timingSafeEqualStrings(config.esp32TestApiKey, clientKey)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export interface ValidatedTelemetryData {
   deviceId: string;
   temperature: number;
-  weight: number;
+  weight?: number;
   recordedAt: Date;
   humidity?: number;
   batteryLevel?: number;
@@ -113,16 +139,17 @@ export function validateTelemetryPayload(raw: any): ValidatedTelemetryData {
     throw new TelemetryValidationError(`Temperature ${raw.temperature}°C is outside the realistic apiculture range (-20°C to 60°C).`);
   }
 
-  // 3. Weight (required)
-  if (raw.weight === undefined || raw.weight === null) {
-    throw new TelemetryValidationError('Missing required field: weight.');
-  }
-  if (typeof raw.weight !== 'number' || Number.isNaN(raw.weight) || !Number.isFinite(raw.weight)) {
-    throw new TelemetryValidationError('Invalid weight value: must be a finite number.');
-  }
-  // Realistic hive scale range (0.0 kg to 250.0 kg)
-  if (raw.weight < 0 || raw.weight > 250) {
-    throw new TelemetryValidationError(`Weight ${raw.weight} kg is outside the realistic hive scale range (0.0 kg to 250.0 kg).`);
+  // 3. Weight (optional for temperature-only nodes such as Wokwi DS18B20)
+  let weight: number | undefined;
+  if (raw.weight !== undefined && raw.weight !== null) {
+    if (typeof raw.weight !== 'number' || Number.isNaN(raw.weight) || !Number.isFinite(raw.weight)) {
+      throw new TelemetryValidationError('Invalid weight value: must be a finite number.');
+    }
+    // Realistic hive scale range (0.0 kg to 250.0 kg)
+    if (raw.weight < 0 || raw.weight > 250) {
+      throw new TelemetryValidationError(`Weight ${raw.weight} kg is outside the realistic hive scale range (0.0 kg to 250.0 kg).`);
+    }
+    weight = raw.weight;
   }
 
   // 4. Humidity (optional)
@@ -173,15 +200,28 @@ export function validateTelemetryPayload(raw: any): ValidatedTelemetryData {
   return {
     deviceId,
     temperature: Number(raw.temperature.toFixed(2)),
-    weight: Number(raw.weight.toFixed(2)),
+    ...(weight !== undefined ? { weight: Number(weight.toFixed(2)) } : {}),
     recordedAt,
     ...(humidity !== undefined ? { humidity: Number(humidity.toFixed(1)) } : {}),
     ...(batteryLevel !== undefined ? { batteryLevel: Math.round(batteryLevel) } : {}),
   };
 }
 
+function extractTimestampMs(rawTs: any): number {
+  if (!rawTs) return 0;
+  if (typeof rawTs?.toMillis === 'function') return rawTs.toMillis();
+  if (typeof rawTs?.seconds === 'number') return rawTs.seconds * 1000;
+  const ms = new Date(rawTs).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+export function buildDeterministicReadingId(deviceId: string, recordedAtMs: number): string {
+  return `${deviceId.replace(/:/g, '-')}_${recordedAtMs}`;
+}
+
 /**
- * Ingests validated ESP32 telemetry into Firestore with atomic consistency.
+ * Ingests validated ESP32 telemetry into Firestore using a transaction
+ * for atomic duplicate/out-of-order protection and parent hive updates.
  *
  * @param payload Raw payload from HTTP request
  * @param firestoreInstance Optional injected Firestore (for mocking in unit tests)
@@ -239,28 +279,32 @@ export async function processTelemetryIngestion(
 
   const hiveId = targetHiveDoc.id;
   const hiveData = targetHiveDoc.data() || {};
-
-  // 3. Out-of-order & Duplicate Check against latest reading
-  const latestReadingsSnap = await db
-    .collection('hives')
-    .doc(hiveId)
+  const incomingMs = validated.recordedAt.getTime();
+  const hiveRef = db.collection('hives').doc(hiveId);
+  const readingId = buildDeterministicReadingId(validated.deviceId, incomingMs);
+  const readingRef = hiveRef.collection('readings').doc(readingId);
+  const latestReadingsQuery = hiveRef
     .collection('readings')
     .orderBy('recordedAt', 'desc')
-    .limit(1)
-    .get();
+    .limit(1);
 
-  if (!latestReadingsSnap.empty) {
-    const latestDoc = latestReadingsSnap.docs[0].data();
-    let latestMs = 0;
-    if (latestDoc.recordedAt?.toMillis) {
-      latestMs = latestDoc.recordedAt.toMillis();
-    } else if (latestDoc.recordedAt?.seconds) {
-      latestMs = latestDoc.recordedAt.seconds * 1000;
-    } else if (latestDoc.recordedAt) {
-      latestMs = new Date(latestDoc.recordedAt).getTime();
+  // 3. Atomic Firestore Transaction: duplicate, out-of-order, and parent hive update
+  await db.runTransaction(async (tx) => {
+    const [hiveSnap, existingReadingSnap, latestReadingsSnap] = await Promise.all([
+      tx.get(hiveRef),
+      tx.get(readingRef),
+      tx.get(latestReadingsQuery),
+    ]);
+
+    if (existingReadingSnap.exists) {
+      throw new DuplicateReadingError(validated.recordedAt);
     }
 
-    const incomingMs = validated.recordedAt.getTime();
+    const hiveLastMs = extractTimestampMs(hiveSnap.data()?.lastReadingAt);
+    const subcolLastMs = !latestReadingsSnap.empty
+      ? extractTimestampMs(latestReadingsSnap.docs[0].data()?.recordedAt)
+      : 0;
+    const latestMs = Math.max(hiveLastMs, subcolLastMs);
 
     if (latestMs > 0) {
       if (incomingMs === latestMs) {
@@ -270,48 +314,46 @@ export async function processTelemetryIngestion(
         throw new OutOfOrderReadingError(validated.recordedAt, new Date(latestMs));
       }
     }
-  }
 
-  // 4. Batched Firestore Write for Atomic Consistency
-  const batch = db.batch();
+    // A. Subcollection: hives/{hiveId}/readings/{deterministicReadingId}
+    const readingData: Record<string, any> = {
+      id: readingRef.id,
+      temperature: validated.temperature,
+      weight: validated.weight !== undefined ? validated.weight : null,
+      humidity: validated.humidity !== undefined ? validated.humidity : null,
+      batteryLevel: validated.batteryLevel !== undefined ? validated.batteryLevel : null,
+      source: 'esp32',
+      deviceId: validated.deviceId,
+      recordedAt: admin.firestore.Timestamp.fromDate(validated.recordedAt),
+      receivedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    tx.set(readingRef, readingData);
 
-  // A. Subcollection: hives/{hiveId}/readings/{readingId}
-  const readingRef = db.collection('hives').doc(hiveId).collection('readings').doc();
-  const readingData: Record<string, any> = {
-    id: readingRef.id,
-    temperature: validated.temperature,
-    weight: validated.weight,
-    humidity: validated.humidity !== undefined ? validated.humidity : null,
-    batteryLevel: validated.batteryLevel !== undefined ? validated.batteryLevel : null,
-    source: 'esp32',
-    deviceId: validated.deviceId,
-    recordedAt: admin.firestore.Timestamp.fromDate(validated.recordedAt),
-    receivedAt: admin.firestore.FieldValue.serverTimestamp(),
-  };
-  batch.set(readingRef, readingData);
+    // B. Parent Hive Document: hives/{hiveId}
+    const hiveUpdateData: Record<string, any> = {
+      temperature: validated.temperature,
+      lastReadingAt: admin.firestore.Timestamp.fromDate(validated.recordedAt),
+      lastPingAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
 
-  // B. Parent Hive Document: hives/{hiveId}
-  const hiveUpdateData: Record<string, any> = {
-    temperature: validated.temperature,
-    weight: validated.weight,
-    lastReadingAt: admin.firestore.Timestamp.fromDate(validated.recordedAt),
-    lastPingAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  };
+    // Only update weight if supplied by hardware (never overwrite existing weight with null/0)
+    if (validated.weight !== undefined) {
+      hiveUpdateData.weight = validated.weight;
+    }
 
-  // Only update humidity if supplied by hardware
-  if (validated.humidity !== undefined) {
-    hiveUpdateData.humidity = validated.humidity;
-  }
+    // Only update humidity if supplied by hardware
+    if (validated.humidity !== undefined) {
+      hiveUpdateData.humidity = validated.humidity;
+    }
 
-  // Update battery level if supplied by hardware
-  if (validated.batteryLevel !== undefined) {
-    hiveUpdateData.battery = validated.batteryLevel;
-  }
+    // Update battery level if supplied by hardware
+    if (validated.batteryLevel !== undefined) {
+      hiveUpdateData.battery = validated.batteryLevel;
+    }
 
-  batch.update(db.collection('hives').doc(hiveId), hiveUpdateData);
-
-  await batch.commit();
+    tx.update(hiveRef, hiveUpdateData);
+  });
 
   return {
     success: true,
@@ -322,7 +364,7 @@ export async function processTelemetryIngestion(
     recordedAt: validated.recordedAt.toISOString(),
     metrics: {
       temperature: validated.temperature,
-      weight: validated.weight,
+      ...(validated.weight !== undefined ? { weight: validated.weight } : {}),
       ...(validated.humidity !== undefined ? { humidity: validated.humidity } : {}),
       ...(validated.batteryLevel !== undefined ? { batteryLevel: validated.batteryLevel } : {}),
     },
