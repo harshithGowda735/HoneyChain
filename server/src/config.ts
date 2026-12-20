@@ -52,6 +52,11 @@ export const config = {
   allowMock: process.env.ALLOW_MOCK === 'true',
   isProduction: process.env.NODE_ENV === 'production',
   esp32ApiKey: process.env.ESP32_API_KEY || '',
+  esp32TestApiKey: process.env.ESP32_TEST_API_KEY || '',
+  esp32TestDeviceIds: (process.env.ESP32_TEST_DEVICE_IDS || '')
+    .split(',')
+    .map((s: string) => s.trim())
+    .filter(Boolean),
 };
 
 export function validateStartupConfig(): void {
@@ -59,7 +64,16 @@ export function validateStartupConfig(): void {
   if (!config.groqApiKey) missingKeys.push('GROQ_API_KEY');
   if (!config.geminiApiKey) missingKeys.push('GEMINI_API_KEY');
   if (config.isProduction && !config.allowMock) {
-    if (!config.esp32ApiKey) missingKeys.push('ESP32_API_KEY');
+    const hasProdKey = Boolean(config.esp32ApiKey);
+    const hasTestKey = Boolean(config.esp32TestApiKey);
+    const hasTestDevices = config.esp32TestDeviceIds.length > 0;
+
+    if (!hasProdKey && !hasTestKey) {
+      missingKeys.push('ESP32_API_KEY');
+    } else if (!hasProdKey && hasTestKey && !hasTestDevices) {
+      missingKeys.push('ESP32_TEST_DEVICE_IDS');
+    }
+
     if (!config.serviceAccountJson && !config.serviceAccountPath) {
       missingKeys.push('FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_SERVICE_ACCOUNT_KEY)');
     }
@@ -73,6 +87,13 @@ export function validateStartupConfig(): void {
   console.log(`Groq STT Key:         ${config.groqApiKey ? 'configured (whisper-large-v3)' : 'MISSING'}`);
   console.log(`Gemini LLM Key:       ${config.geminiApiKey ? 'configured (' + config.geminiModel + ')' : 'MISSING'}`);
   console.log(`ESP32 Telemetry Key:  ${config.esp32ApiKey ? 'configured' : 'MISSING'}`);
+  console.log(
+    `ESP32 Test Key:       ${
+      config.esp32TestApiKey
+        ? `configured (${config.esp32TestDeviceIds.length} test device ID(s))`
+        : 'not set'
+    }`
+  );
   console.log(`Firebase Admin Creds: ${config.serviceAccountJson ? 'configured (JSON env)' : config.serviceAccountPath ? 'configured (file path)' : 'MISSING'}`);
   console.log(`CORS Allowlist:       ${config.corsOrigins.length > 0 ? config.corsOrigins.join(', ') : config.isProduction ? 'strict (non-browser / native only)' : 'dev permissive'}`);
   console.log(`Knowledge Base:       ${config.knowledgeDir}`);

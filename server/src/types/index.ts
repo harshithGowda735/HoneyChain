@@ -123,7 +123,7 @@ export interface SupportCallbackRequest {
 export interface IngestTelemetryPayload {
   deviceId: string;
   temperature: number;
-  weight: number;
+  weight?: number;
   humidity?: number;
   batteryLevel?: number;
   timestamp?: string | number;
@@ -138,7 +138,7 @@ export interface IngestTelemetryResult {
   recordedAt: string;
   metrics: {
     temperature: number;
-    weight: number;
+    weight?: number;
     humidity?: number;
     batteryLevel?: number;
   };

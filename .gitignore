@@ -54,5 +54,6 @@ firebase-debug.log.backup
 
 # ESP32 local firmware credentials & Firebase service accounts
 firmware/esp32_telemetry/config.h
+firmware/wokwi_telemetry/config.h
 *serviceAccount*.json
 server/serviceAccountKey.json
