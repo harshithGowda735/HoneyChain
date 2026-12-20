@@ -7,6 +7,7 @@ import {
   query,
   orderBy,
   limit,
+  onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -183,15 +184,13 @@ export async function getRecentHiveReadings(hiveId, uid, limitCount = 50) {
     );
 
     const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const remote = snapshot.docs.map((docSnap) => ({
-        id: docSnap.id,
-        ...docSnap.data(),
-      }));
-      await saveLocalReadings(hiveId, remote);
-      return remote;
-    }
-  } catch (err) {
+    const remote = snapshot.docs.map((docSnap) => ({
+      id: docSnap.id,
+      ...docSnap.data(),
+    }));
+    await saveLocalReadings(hiveId, remote);
+    return remote;
+  } catch (_err) {
     // Return cached readings on permission/network error
     if (localReadings.length > 0) {
       return localReadings;
@@ -206,10 +205,45 @@ export async function getLatestHiveReading(hiveId, uid) {
   return recent.length > 0 ? recent[0] : null;
 }
 
+/**
+ * Subscribes to real-time sensor readings for a specific hive (`hives/{hiveId}/readings`).
+ * Returns an unsubscribe function.
+ */
+export function subscribeToHiveReadings(hiveId, uid, limitCount = 50, onUpdate, onError) {
+  if (!hiveId || !uid) {
+    return () => {};
+  }
+
+  try {
+    const readingsRef = collection(db, 'hives', hiveId, 'readings');
+    const q = query(readingsRef, orderBy('recordedAt', 'desc'), limit(limitCount));
+
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const remote = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data(),
+        }));
+        saveLocalReadings(hiveId, remote);
+        if (onUpdate) onUpdate(remote);
+      },
+      (err) => {
+        console.log('[SensorService] Live readings listener notice:', err?.message);
+        if (onError) onError(err);
+      }
+    );
+  } catch (err) {
+    console.log('[SensorService] Could not attach live readings listener:', err?.message);
+    return () => {};
+  }
+}
+
 export default {
   addHiveReading,
   getRecentHiveReadings,
   getLatestHiveReading,
+  subscribeToHiveReadings,
   determineSensorConnectionStatus,
 };
 

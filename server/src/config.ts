@@ -40,26 +40,41 @@ export const config = {
       : 'gemini-embedding-001',
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'honeychain-fa9c9',
   serviceAccountPath: process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '',
+  serviceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '',
+  corsOrigins: (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((s: string) => s.trim())
+    .filter(Boolean),
   knowledgeDir: resolvedPaths.dir,
   vectorIndexPath: resolvedPaths.index,
   maxAudioSizeBytes: 15 * 1024 * 1024, // 15MB
   topKRetrieval: 4,
   allowMock: process.env.ALLOW_MOCK === 'true',
+  isProduction: process.env.NODE_ENV === 'production',
+  esp32ApiKey: process.env.ESP32_API_KEY || '',
 };
 
 export function validateStartupConfig(): void {
   const missingKeys: string[] = [];
   if (!config.groqApiKey) missingKeys.push('GROQ_API_KEY');
   if (!config.geminiApiKey) missingKeys.push('GEMINI_API_KEY');
+  if (config.isProduction && !config.allowMock) {
+    if (!config.esp32ApiKey) missingKeys.push('ESP32_API_KEY');
+    if (!config.serviceAccountJson && !config.serviceAccountPath) {
+      missingKeys.push('FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_SERVICE_ACCOUNT_KEY)');
+    }
+  }
 
   console.log('\n======================================================');
-  console.log('🐝 HoneyChain Voice Assistant Service Configuration');
+  console.log('🐝 HoneyChain Backend Service Configuration');
   console.log('======================================================');
+  console.log(`Environment:          ${config.isProduction ? 'production' : process.env.NODE_ENV || 'development'}`);
   console.log(`Port:                 ${config.port}`);
   console.log(`Groq STT Key:         ${config.groqApiKey ? 'configured (whisper-large-v3)' : 'MISSING'}`);
   console.log(`Gemini LLM Key:       ${config.geminiApiKey ? 'configured (' + config.geminiModel + ')' : 'MISSING'}`);
-  console.log(`TTS Engine:           Microsoft Edge TTS (msedge-tts)`);
-  console.log(`Voices:               kn-IN-SapnaNeural | hi-IN-SwaraNeural | en-IN-NeerjaNeural`);
+  console.log(`ESP32 Telemetry Key:  ${config.esp32ApiKey ? 'configured' : 'MISSING'}`);
+  console.log(`Firebase Admin Creds: ${config.serviceAccountJson ? 'configured (JSON env)' : config.serviceAccountPath ? 'configured (file path)' : 'MISSING'}`);
+  console.log(`CORS Allowlist:       ${config.corsOrigins.length > 0 ? config.corsOrigins.join(', ') : config.isProduction ? 'strict (non-browser / native only)' : 'dev permissive'}`);
   console.log(`Knowledge Base:       ${config.knowledgeDir}`);
   console.log(`Allow Mock Fallback:  ${config.allowMock}`);
   console.log('======================================================\n');

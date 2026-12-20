@@ -6,6 +6,7 @@ import {
   createHive as createHiveDoc,
   updateHive as updateHiveDoc,
   deleteHive as deleteHiveDoc,
+  subscribeToUserHives,
 } from '../services/hiveService';
 import {
   getUserBatches,
@@ -90,10 +91,22 @@ export function useHiveData() {
     }
   }, [user?.uid]);
 
-  // Load data whenever authenticated user changes
+  // Load data whenever authenticated user changes & attach live Firestore onSnapshot listener
   useEffect(() => {
     loadUserData();
-  }, [loadUserData]);
+
+    if (!user?.uid) return undefined;
+    const unsubscribe = subscribeToUserHives(user.uid, (liveHives) => {
+      if (Array.isArray(liveHives)) {
+        setHives(liveHives);
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, [loadUserData, user?.uid]);
 
   // Aggregated Apiary Statistics computed strictly from real Firestore data
   const stats = useMemo(() => {
