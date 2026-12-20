@@ -202,7 +202,10 @@ export async function playAudioResponse(audioBase64, fallbackText, options = {})
       throw new Error('FileSystem cache directory unavailable');
     }
 
-    const fileUri = `${fsMod.cacheDirectory}hc_voice_answer_${Date.now()}.mp3`;
+    const mime = String(options.mimeType || '').toLowerCase();
+    const isWav = mime.includes('wav');
+    const ext = isWav ? 'wav' : 'mp3';
+    const fileUri = `${fsMod.cacheDirectory}hc_voice_answer_${Date.now()}.${ext}`;
     await fsMod.writeAsStringAsync(fileUri, audioBase64, {
       encoding: fsMod.EncodingType?.Base64 || 'base64',
     });
@@ -218,7 +221,8 @@ export async function playAudioResponse(audioBase64, fallbackText, options = {})
     const player = expoAudioMod.createAudioPlayer(fileUri);
     activeAudioPlayer = player;
 
-    const approxDurationSec = Math.max(3, Math.min(35, Math.round(audioBase64.length / 8000)));
+    const charsPerSec = isWav ? 64000 : 8000;
+    const approxDurationSec = Math.max(3, Math.min(35, Math.round(audioBase64.length / charsPerSec)));
     let completed = false;
     let hasLoaded = false;
     const finishPlayback = () => {

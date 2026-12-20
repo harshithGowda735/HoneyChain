@@ -34,6 +34,7 @@ export const config = {
   groqApiKey: process.env.GROQ_API_KEY || '',
   geminiApiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  geminiTtsModel: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts',
   geminiEmbeddingModel:
     process.env.GEMINI_EMBEDDING_MODEL && process.env.GEMINI_EMBEDDING_MODEL !== 'text-embedding-004'
       ? process.env.GEMINI_EMBEDDING_MODEL
@@ -60,6 +61,11 @@ export const config = {
   telemetryRateLimitWindowMs: parseInt(process.env.TELEMETRY_RATE_LIMIT_WINDOW_MS || '60000', 10),
   telemetryRateLimitMax: parseInt(process.env.TELEMETRY_RATE_LIMIT_MAX || '10', 10),
   telemetryUnauthRateLimitMax: parseInt(process.env.TELEMETRY_UNAUTH_RATE_LIMIT_MAX || '20', 10),
+  blockchainRpcUrl: process.env.BLOCKCHAIN_RPC_URL || '',
+  blockchainPrivateKey: process.env.BLOCKCHAIN_PRIVATE_KEY || '',
+  blockchainContractAddress: process.env.BLOCKCHAIN_CONTRACT_ADDRESS || '',
+  blockchainChainId: parseInt(process.env.BLOCKCHAIN_CHAIN_ID || '31337', 10),
+  blockchainNetworkName: process.env.BLOCKCHAIN_NETWORK_NAME || 'Local Hardhat EVM',
 };
 
 export function validateStartupConfig(): void {

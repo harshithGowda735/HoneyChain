@@ -41,12 +41,14 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
   // Modals state
   const [selectedScheme, setSelectedScheme] = useState(null);
 
+  const uid = user?.uid;
+
   // Load schemes & bookmarks
   const loadData = useCallback(async () => {
     try {
       const [allSchemes, userBookmarks] = await Promise.all([
         getVerifiedSchemes(),
-        user?.uid ? getUserSavedSchemes(user.uid) : Promise.resolve([]),
+        uid ? getUserSavedSchemes(uid) : Promise.resolve([]),
       ]);
 
       setSchemes(allSchemes);
@@ -58,10 +60,16 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.uid]);
+  }, [uid]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleRefresh = async () => {
@@ -149,9 +157,6 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
         )}
         <View style={{ flex: 1 }}>
           <Text style={styles.pageTitle}>{t('tabSchemes', 'Government Schemes')}</Text>
-          <Text style={styles.pageSubtitle}>
-            Subsidies, grants & equipment support for beekeepers
-          </Text>
         </View>
       </View>
 
@@ -174,10 +179,7 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.autoLocationTitle}>
-              {userState} & Central Government Schemes
-            </Text>
-            <Text style={styles.autoLocationSub}>
-              Automatically filtered for your registered farm location
+              {userState} & Central Schemes
             </Text>
           </View>
         </View>

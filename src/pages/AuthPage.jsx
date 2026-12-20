@@ -50,9 +50,16 @@ export function AuthPage({ onOpenPublicScanner }) {
   // Sync if language was selected elsewhere
   useEffect(() => {
     if (hasSelectedInitialLanguage && step === 'language') {
-      setStep('phone');
+      let active = true;
+      Promise.resolve().then(() => {
+        if (active) setStep('phone');
+      });
+      return () => {
+        active = false;
+      };
     }
-  }, [hasSelectedInitialLanguage]);
+    return undefined;
+  }, [hasSelectedInitialLanguage, step]);
 
   // Resend countdown timer
   useEffect(() => {
@@ -118,7 +125,7 @@ export function AuthPage({ onOpenPublicScanner }) {
     setIsSubmitting(true);
 
     try {
-      await verifyOtp(rawOtp, sessionInfo);
+      await verifyOtp(sessionInfo, rawOtp, { phoneNumber: pendingPhone });
       // Navigation handles routing automatically on user state change
     } catch (err) {
       const code = err?.code || '';

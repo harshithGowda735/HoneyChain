@@ -13,9 +13,42 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db, auth } from './firebase';
 import { getHiveById } from './hiveService';
+import { anchorBatchProvenance, ANCHOR_STATES } from './blockchainService';
 
 const BATCHES_STORAGE_KEY_PREFIX = '@honeychain_batches_';
 const PUBLIC_REGISTRY_COLLECTION = 'public_batches';
+
+const PUBLIC_BATCH_ALLOWLIST = [
+  'batchId',
+  'batchCode',
+  'honeyType',
+  'harvestDate',
+  'quantity',
+  'unit',
+  'originApiary',
+  'originLocation',
+  'sourceHiveNames',
+  'hiveName',
+  'apiaryName',
+  'hiveId',
+  'status',
+  'verified',
+  'publishedAt',
+  'verificationUrl',
+  'blockchainStatus',
+  'blockchainAnchor',
+];
+
+export function sanitizePublicBatchRecord(record) {
+  if (!record || typeof record !== 'object') return null;
+  const sanitized = {};
+  for (const key of PUBLIC_BATCH_ALLOWLIST) {
+    if (record[key] !== undefined) {
+      sanitized[key] = record[key];
+    }
+  }
+  return sanitized;
+}
 
 function withTimeout(promise, ms = 2000) {
   return Promise.race([
@@ -132,22 +165,26 @@ export async function getBatchById(batchId, uid) {
  */
 export async function syncPublicBatchRecord(batchId, batchData, sourceHive) {
   const batchCode = batchData.batchCode;
+  const resolvedBatchId = batchId || batchData.id || '';
   if (!batchCode) return;
 
   const publicRecord = {
+    batchId: resolvedBatchId,
     batchCode,
+    hiveId: batchData.hiveId || '',
     honeyType: batchData.honeyType,
     harvestDate: batchData.harvestDate,
     quantity: batchData.quantity,
     unit: batchData.unit || 'kg',
     originApiary: sourceHive?.apiaryName || batchData.apiaryName || 'Verified Apiary Facility',
-    originLocation: sourceHive?.location || 'Verified Apiary Yard',
+    originLocation: sourceHive?.location || batchData.originLocation || 'Verified Apiary Yard',
     sourceHiveNames: batchData.sourceHiveNames || [sourceHive?.name || 'Verified Colony'],
     status: batchData.status || 'Harvested',
     verified: true,
     publishedAt: new Date().toISOString(),
     verificationUrl: batchData.verificationUrl || `https://honeychain.app/verify/${batchCode}`,
-    blockchainStatus: 'off_chain_registry',
+    blockchainStatus: batchData.blockchainStatus || ANCHOR_STATES.NOT_ANCHORED,
+    blockchainAnchor: batchData.blockchainAnchor || null,
   };
 
   try {
@@ -195,6 +232,8 @@ export async function createBatch(uid, batchData) {
     sourceHiveNames: batchData.sourceHiveNames || [sourceHive?.name || 'Verified Colony'],
     hiveName: sourceHive?.name || 'Verified Colony',
     apiaryName: sourceHive?.apiaryName || 'Cauvery Honey Farm',
+    originApiary: sourceHive?.apiaryName || 'Cauvery Honey Farm',
+    originLocation: sourceHive?.location || 'Kodagu, Karnataka',
     batchCode,
     honeyType: batchData.honeyType.trim(),
     harvestDate: batchData.harvestDate || new Date().toISOString().split('T')[0],
@@ -205,6 +244,7 @@ export async function createBatch(uid, batchData) {
     notes: batchData.notes || '',
     verificationUrl,
     qrPayload: verificationUrl,
+    blockchainStatus: ANCHOR_STATES.PENDING,
     blockchainAnchor: null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -228,6 +268,33 @@ export async function createBatch(uid, batchData) {
   });
 
   syncPublicBatchRecord(newId, newBatch, sourceHive).catch(() => {});
+
+  // 3. Asynchronous on-chain provenance anchoring (never claims anchored until confirmed)
+  anchorBatchProvenance(newBatch)
+    .then(async (anchorResult) => {
+      const anchorStatus = anchorResult?.status || ANCHOR_STATES.FAILED;
+      const anchorMeta = {
+        status: anchorStatus,
+        txHash: anchorResult?.txHash || null,
+        blockNumber: anchorResult?.blockNumber || null,
+        chainId: anchorResult?.chainId || null,
+        networkName: anchorResult?.networkName || null,
+        contractAddress: anchorResult?.contractAddress || null,
+        contentDigest: anchorResult?.contentDigest || null,
+        anchoredAt: anchorResult?.anchoredAt || null,
+        error: anchorResult?.error || null,
+      };
+      await updateBatch(newId, uid, {
+        blockchainStatus: anchorStatus,
+        blockchainAnchor: anchorMeta,
+      });
+      await syncPublicBatchRecord(
+        newId,
+        { ...newBatch, blockchainStatus: anchorStatus, blockchainAnchor: anchorMeta },
+        sourceHive
+      );
+    })
+    .catch(() => {});
 
   return newBatch;
 }
@@ -275,7 +342,7 @@ export async function getPublicBatchVerification(batchCode) {
     const docRef = doc(db, PUBLIC_REGISTRY_COLLECTION, batchCode.trim().toUpperCase());
     const snap = await getDoc(docRef);
     if (snap.exists()) {
-      return snap.data();
+      return sanitizePublicBatchRecord(snap.data());
     }
   } catch (err) {
     console.log('[BatchService] Public verification fallback:', err?.message);

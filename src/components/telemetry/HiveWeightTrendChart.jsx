@@ -38,6 +38,7 @@ export function HiveWeightTrendChart({
   onAddScaleReading,
 }) {
   const [selectedRange, setSelectedRange] = useState('30d');
+  const [referenceNow] = useState(() => Date.now());
 
   // 1. Filter genuine positive readings and sort chronologically
   const validReadings = useMemo(() => {
@@ -54,11 +55,11 @@ export function HiveWeightTrendChart({
         }
         return {
           ...r,
-          timestamp: ts || Date.now(),
+          timestamp: ts || referenceNow,
         };
       })
       .sort((a, b) => a.timestamp - b.timestamp);
-  }, [readings]);
+  }, [readings, referenceNow]);
 
   // 2. Filter by selected time window
   const rangeReadings = useMemo(() => {
@@ -66,10 +67,10 @@ export function HiveWeightTrendChart({
     if (selectedRange === 'all') return validReadings;
 
     const rangeConfig = TIME_RANGES.find((r) => r.key === selectedRange);
-    const cutoffMs = Date.now() - (rangeConfig?.days || 30) * 24 * 60 * 60 * 1000;
+    const cutoffMs = referenceNow - (rangeConfig?.days || 30) * 24 * 60 * 60 * 1000;
     const filtered = validReadings.filter((r) => r.timestamp >= cutoffMs);
     return filtered.length > 0 ? filtered : validReadings.slice(-12);
-  }, [validReadings, selectedRange]);
+  }, [validReadings, selectedRange, referenceNow]);
 
   // 3. Weight Accumulation Analysis
   const marketAnalysis = useMemo(() => {
@@ -387,30 +388,6 @@ export function HiveWeightTrendChart({
               ? 'Subsequent scale measurements will generate the colony accumulation curve.'
               : 'Record manual measurements or connect an ESP32 + HX711 scale.'}
           </Text>
-          {onAddScaleReading && (
-            <TouchableOpacity
-              style={styles.emptyActionBtn}
-              onPress={onAddScaleReading}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="add-circle-outline" size={16} color={colors.primaryDark} />
-              <Text style={styles.emptyActionText}>Add Scale Reading</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      )}
-
-      {/* 4. Action Bar */}
-      {onAddScaleReading && rangeReadings.length >= 2 && !compact && (
-        <View style={styles.actionRow}>
-          <TouchableOpacity
-            style={styles.logReadingLink}
-            onPress={onAddScaleReading}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="add-circle" size={15} color={colors.primaryDark} />
-            <Text style={styles.logReadingText}>Record Manual Scale Reading</Text>
-          </TouchableOpacity>
         </View>
       )}
     </View>
@@ -553,39 +530,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 16,
     maxWidth: 240,
-  },
-  emptyActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.softAmber,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 6,
-    borderRadius: borderRadius.md,
-    marginTop: spacing.sm,
-  },
-  emptyActionText: {
-    fontSize: typography.size.xs,
-    fontWeight: typography.weight.bold,
-    color: colors.primaryDark,
-  },
-  actionRow: {
-    borderTopWidth: 1,
-    borderTopColor: colors.surfaceBorder,
-    paddingTop: spacing.sm,
-    alignItems: 'center',
-  },
-  logReadingLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  logReadingText: {
-    fontSize: typography.size.xs,
-    fontWeight: typography.weight.bold,
-    color: colors.primaryDark,
   },
 });
 

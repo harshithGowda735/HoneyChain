@@ -67,5 +67,62 @@ function testListenerLifecycleSimulation() {
   console.log('✅ testListenerLifecycleSimulation passed');
 }
 
+function testPublicQrAllowlistSanitization() {
+  const batchServicePath = path.resolve(process.cwd(), 'src', 'services', 'batchService.js');
+  const batchSrc = fs.readFileSync(batchServicePath, 'utf-8');
+
+  assert(
+    /PUBLIC_BATCH_ALLOWLIST/.test(batchSrc) && /sanitizePublicBatchRecord/.test(batchSrc),
+    'batchService.js must enforce an explicit PUBLIC_BATCH_ALLOWLIST sanitizer'
+  );
+  assert(
+    /return sanitizePublicBatchRecord\(snap\.data\(\)\)/.test(batchSrc),
+    'getPublicBatchVerification must sanitize returned Firestore documents'
+  );
+
+  // Verify sensitive fields like ownerUid, uid, phoneNumber, email, apiKey are stripped
+  const allowlistMatch = batchSrc.match(/const PUBLIC_BATCH_ALLOWLIST = \[([\s\S]*?)\];/);
+  assert(allowlistMatch, 'PUBLIC_BATCH_ALLOWLIST array must exist');
+  const allowlist = allowlistMatch[1]
+    .split(',')
+    .map((s) => s.replace(/['"\s]/g, ''))
+    .filter(Boolean);
+
+  const legacyPublicDoc = {
+    batchId: 'batch_1',
+    batchCode: 'HC-2026-1001',
+    honeyType: 'Multifloral',
+    harvestDate: '2026-12-20',
+    quantity: 12.5,
+    unit: 'kg',
+    originApiary: 'Cauvery Farm',
+    originLocation: 'Kodagu',
+    verified: true,
+    blockchainStatus: 'anchored',
+    ownerUid: 'secret_uid_123',
+    uid: 'secret_uid_123',
+    phoneNumber: '+919999999999',
+    email: 'private@example.com',
+    privateKey: '0xdeadbeef',
+    apiKey: 'secret_key',
+  };
+
+  const sanitized = {};
+  for (const k of allowlist) {
+    if (legacyPublicDoc[k] !== undefined) sanitized[k] = legacyPublicDoc[k];
+  }
+
+  assert.strictEqual(sanitized.batchCode, 'HC-2026-1001');
+  assert.strictEqual('ownerUid' in sanitized, false);
+  assert.strictEqual('uid' in sanitized, false);
+  assert.strictEqual('phoneNumber' in sanitized, false);
+  assert.strictEqual('email' in sanitized, false);
+  assert.strictEqual('privateKey' in sanitized, false);
+  assert.strictEqual('apiKey' in sanitized, false);
+
+  console.log('✅ testPublicQrAllowlistSanitization passed');
+}
+
 testSensorServiceSourceContracts();
 testListenerLifecycleSimulation();
+testPublicQrAllowlistSanitization();

@@ -25,12 +25,6 @@ export function SchemeCard({
     ? scheme.nameHi
     : scheme.name;
 
-  const displayDept = language === 'kn' && scheme.departmentKn
-    ? scheme.departmentKn
-    : language === 'hi' && scheme.departmentHi
-    ? scheme.departmentHi
-    : scheme.department;
-
   const displayBenefit = language === 'kn' && scheme.simpleBenefitKn
     ? scheme.simpleBenefitKn
     : language === 'hi' && scheme.simpleBenefitHi
@@ -40,18 +34,32 @@ export function SchemeCard({
   const isMatched = relevance?.status === RELEVANCE_STATUSES.POTENTIALLY_RELEVANT;
 
   return (
-    <AppCard elevation="card" style={styles.card}>
-      {/* Top Header Row: Authority Badge & Bookmark Icon */}
+    <AppCard
+      elevation="card"
+      style={styles.card}
+      onPress={() => onPressDetails && onPressDetails(scheme)}
+      activeOpacity={0.85}
+    >
+      {/* Top Header Row: Authority + Eligible Pill + Bookmark */}
       <View style={styles.topRow}>
-        <View style={[styles.authorityBadge, isCentral ? styles.centralBadge : styles.stateBadge]}>
-          <Ionicons
-            name="business-outline"
-            size={13}
-            color={isCentral ? colors.primaryDark : colors.sageDark}
-          />
-          <Text style={[styles.authorityText, isCentral ? styles.centralText : styles.stateText]}>
-            {isCentral ? t('filterCentral', 'Central Govt') : t('filterKarnataka', 'Karnataka State')}
-          </Text>
+        <View style={styles.badgeGroup}>
+          <View style={[styles.authorityBadge, isCentral ? styles.centralBadge : styles.stateBadge]}>
+            <Ionicons
+              name="business-outline"
+              size={12}
+              color={isCentral ? colors.primaryDark : colors.sageDark}
+            />
+            <Text style={[styles.authorityText, isCentral ? styles.centralText : styles.stateText]}>
+              {isCentral ? t('filterCentral', 'Central Govt') : t('filterKarnataka', 'Karnataka State')}
+            </Text>
+          </View>
+
+          {isMatched && (
+            <View style={styles.eligiblePill}>
+              <Ionicons name="checkmark-circle" size={12} color={colors.status.healthy.indicator} />
+              <Text style={styles.eligibleText}>Eligible</Text>
+            </View>
+          )}
         </View>
 
         <TouchableOpacity
@@ -62,40 +70,24 @@ export function SchemeCard({
         >
           <Ionicons
             name={isBookmarked ? 'bookmark' : 'bookmark-outline'}
-            size={22}
+            size={20}
             color={isBookmarked ? colors.primaryDark : colors.textMuted}
           />
         </TouchableOpacity>
       </View>
 
       {/* Scheme Name */}
-      <Text style={styles.schemeTitle}>{displayName}</Text>
-      <Text style={styles.departmentText} numberOfLines={1}>
-        {displayDept}
+      <Text style={styles.schemeTitle} numberOfLines={2}>
+        {displayName}
       </Text>
 
-      {/* Subsidy / Benefit Highlight Card */}
+      {/* Subsidy / Benefit Highlight */}
       <View style={styles.subsidyBanner}>
         <View style={styles.subsidyIconCircle}>
           <Text style={styles.rupeeIcon}>₹</Text>
         </View>
-        <Text style={styles.subsidyText}>{displayBenefit}</Text>
-      </View>
-
-      {/* Simple Status Indicator */}
-      <View style={styles.statusRow}>
-        <Ionicons
-          name={isMatched ? 'checkmark-circle' : 'information-circle'}
-          size={16}
-          color={isMatched ? colors.status.healthy.indicator : colors.status.attention.indicator}
-        />
-        <Text
-          style={[
-            styles.statusText,
-            { color: isMatched ? colors.status.healthy.text : colors.status.attention.text },
-          ]}
-        >
-          {isMatched ? t('relevanceRelevant', 'Eligible & Relevant') : t('relevanceNeedInfo', 'Review Eligibility')}
+        <Text style={styles.subsidyText} numberOfLines={2}>
+          {displayBenefit}
         </Text>
       </View>
 
@@ -104,7 +96,7 @@ export function SchemeCard({
         title={t('viewDetails', 'View Details')}
         iconName="arrow-forward"
         variant="primary"
-        size="md"
+        size="sm"
         onPress={() => onPressDetails && onPressDetails(scheme)}
         style={styles.detailsBtn}
       />
@@ -115,10 +107,10 @@ export function SchemeCard({
 const styles = StyleSheet.create({
   card: {
     marginBottom: spacing.md,
-    padding: spacing.md + 2,
+    padding: spacing.md,
     borderRadius: borderRadius.xl,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
+    borderColor: colors.softAmber,
+    backgroundColor: '#FFF3CC',
     ...shadows.card,
   },
   topRow: {
@@ -127,18 +119,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.xs,
   },
+  badgeGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flexShrink: 1,
+  },
   authorityBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: borderRadius.sm,
     borderWidth: 1,
   },
   centralBadge: {
-    backgroundColor: colors.backgroundSecondary,
-    borderColor: colors.softAmber,
+    backgroundColor: '#FFE8A3',
+    borderColor: colors.primary,
   },
   centralText: {
     color: colors.primaryDark,
@@ -158,64 +156,63 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: typography.weight.bold,
   },
+  eligiblePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: borderRadius.sm,
+    backgroundColor: colors.status.healthy.bg,
+  },
+  eligibleText: {
+    fontSize: 10,
+    fontWeight: typography.weight.bold,
+    color: colors.status.healthy.text,
+  },
   bookmarkBtn: {
     padding: 2,
   },
   schemeTitle: {
-    fontSize: typography.size.md + 1,
+    fontSize: typography.size.md,
     fontWeight: typography.weight.bold,
     color: colors.textPrimary,
     marginTop: 2,
-    lineHeight: 22,
-  },
-  departmentText: {
-    fontSize: typography.size.xs,
-    color: colors.textSecondary,
-    marginTop: 2,
     marginBottom: spacing.sm,
+    lineHeight: 21,
   },
   subsidyBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
     borderRadius: borderRadius.lg,
-    padding: spacing.sm + 2,
+    padding: spacing.sm,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    marginBottom: spacing.sm,
+    borderColor: '#F1D99A',
+    marginBottom: spacing.sm + 2,
     gap: spacing.sm,
   },
   subsidyIconCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: colors.backgroundSecondary,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#FFF3CC',
     borderWidth: 1,
     borderColor: colors.softAmber,
     alignItems: 'center',
     justifyContent: 'center',
   },
   rupeeIcon: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: typography.weight.bold,
     color: colors.primaryDark,
   },
   subsidyText: {
     flex: 1,
-    fontSize: typography.size.xs + 1,
+    fontSize: typography.size.xs,
     color: colors.textPrimary,
     fontWeight: typography.weight.medium,
-    lineHeight: 18,
-  },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: spacing.md,
-  },
-  statusText: {
-    fontSize: typography.size.xs,
-    fontWeight: typography.weight.semibold,
+    lineHeight: 17,
   },
   detailsBtn: {
     width: '100%',
