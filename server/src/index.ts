@@ -1,6 +1,7 @@
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import multer from 'multer';
+import rateLimit from 'express-rate-limit';
 import { config, validateStartupConfig } from './config';
 import { getFirebaseAdmin, verifyAuthToken } from './services/firebase';
 import { processVoiceSupportTurn } from './pipeline';
@@ -8,6 +9,12 @@ import { createTTSProvider } from './providers/tts';
 import { recordSupportCallback } from './services/supportLogger';
 import { loadKnowledgeIndex } from './rag/retrieve';
 import { SupportedLanguage } from './types';
+import {
+  anchorBatchOnChain,
+  getBlockchainStatus,
+  verifyBatchOnChain,
+} from './services/blockchainAnchor';
+import { authorizeBatchAnchor } from './services/batchAuthorization';
 import {
   validateDeviceApiKey,
   processTelemetryIngestion,
@@ -29,6 +36,15 @@ export const app = express();
 const upload = multer({
   limits: { fileSize: config.maxAudioSizeBytes },
   storage: multer.memoryStorage(),
+});
+
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === '/telemetry/reading',
+  message: { success: false, error: 'Too many requests, please try again shortly.' },
 });
 
 app.use(
@@ -57,6 +73,7 @@ app.use(
 );
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+app.use('/api/', apiLimiter);
 
 // 1. Healthcheck Endpoints (/health and /api/health)
 const handleHealth = async (_req: Request, res: Response): Promise<void> => {
@@ -70,8 +87,8 @@ const handleHealth = async (_req: Request, res: Response): Promise<void> => {
       groqConfigured: Boolean(config.groqApiKey),
       geminiConfigured: Boolean(config.geminiApiKey),
       geminiModel: config.geminiModel,
-      ttsEngine: 'Microsoft-Edge-TTS',
-      iotTelemetryConfigured: Boolean(config.esp32ApiKey),
+      ttsEngine: `Gemini-TTS (${config.geminiTtsModel}) -> Microsoft-Edge-TTS fallback`,
+      iotTelemetryConfigured: Boolean(config.esp32ApiKey || (config.esp32TestApiKey && config.esp32TestDeviceIds.length > 0)),
       firebaseAdminConfigured: Boolean(config.serviceAccountJson || config.serviceAccountPath),
       timestamp: new Date().toISOString(),
     });
@@ -128,6 +145,7 @@ app.post(
 
       const language = (req.body.language || 'en-IN') as SupportedLanguage;
       const textQuery = req.body.textQuery ? String(req.body.textQuery) : undefined;
+      const skipTts = req.body.skipTts === true || req.body.skipTts === 'true';
       const file = req.file;
 
       let audioBuffer = file ? file.buffer : undefined;
@@ -153,6 +171,7 @@ app.post(
         uid,
         idToken: verifiedToken,
         textQuery,
+        skipTts,
       });
 
       res.json(result);
@@ -201,7 +220,142 @@ app.post(
   }
 );
 
-// 5. Secure ESP32 Hardware Telemetry Ingestion Endpoint (with per-device/IP rate limiting)
+// 5. Blockchain Provenance Endpoints
+app.get('/api/blockchain/status', async (_req: Request, res: Response): Promise<void> => {
+  const status = await getBlockchainStatus();
+  res.json(status);
+});
+
+app.post(
+  '/api/blockchain/anchor',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.substring(7) : '';
+      const token = bearerToken || (req.body.token as string) || '';
+
+      if (!token) {
+        res.status(401).json({
+          success: false,
+          error: 'Authentication required to anchor a honey batch on-chain.',
+        });
+        return;
+      }
+
+      let verifiedUid = '';
+      try {
+        const tokenVerifier = app.locals.verifyAuthToken || verifyAuthToken;
+        const verified = await tokenVerifier(token);
+        verifiedUid = verified.uid;
+      } catch (authErr: any) {
+        res.status(401).json({
+          success: false,
+          error: `Invalid authentication token: ${authErr?.message || 'unauthorized'}`,
+        });
+        return;
+      }
+
+      const {
+        batchId,
+        batchCode,
+        honeyType,
+        harvestDate,
+        quantity,
+        unit,
+        hiveId,
+        originApiary,
+        originLocation,
+      } = req.body || {};
+
+      if (!batchCode || !honeyType || !harvestDate || quantity === undefined) {
+        res.status(400).json({
+          success: false,
+          error: 'Missing required provenance fields: batchCode, honeyType, harvestDate, quantity.',
+        });
+        return;
+      }
+
+      const authorizer = app.locals.authorizeBatchAnchor || authorizeBatchAnchor;
+      const authz = await authorizer({
+        uid: verifiedUid,
+        idToken: token,
+        batchId,
+        batchCode,
+        hiveId,
+      });
+
+      if (!authz.authorized) {
+        res.status(authz.statusCode || 403).json({
+          success: false,
+          error: authz.error || 'Forbidden: batch ownership verification failed.',
+        });
+        return;
+      }
+
+      const trustedBatch = authz.batchData || {};
+      const trustedHive = authz.hiveData || {};
+      const result = await anchorBatchOnChain({
+        batchCode: trustedBatch.batchCode || batchCode,
+        honeyType: trustedBatch.honeyType || honeyType,
+        harvestDate: trustedBatch.harvestDate || harvestDate,
+        quantity: trustedBatch.quantity ?? quantity,
+        unit: trustedBatch.unit || unit,
+        hiveId: trustedBatch.hiveId || hiveId,
+        originApiary: trustedBatch.originApiary || trustedHive.apiaryName || originApiary,
+        originLocation: trustedBatch.originLocation || trustedHive.location || originLocation,
+      });
+
+      const httpStatus = result.status === 'failed' ? 502 : result.status === 'mismatch' ? 409 : 200;
+      res.status(httpStatus).json({ success: result.status === 'anchored', ...result });
+    } catch (err: any) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/blockchain/verify',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const {
+        batchCode,
+        honeyType,
+        harvestDate,
+        quantity,
+        unit,
+        hiveId,
+        originApiary,
+        originLocation,
+      } = req.body || {};
+
+      if (!batchCode || typeof batchCode !== 'string') {
+        res.status(400).json({
+          success: false,
+          status: 'verification_unavailable',
+          error: 'batchCode is required for provenance verification.',
+        });
+        return;
+      }
+
+      const result = await verifyBatchOnChain({
+        batchCode,
+        honeyType: honeyType || '',
+        harvestDate: harvestDate || '',
+        quantity: quantity ?? 0,
+        unit,
+        hiveId,
+        originApiary,
+        originLocation,
+      });
+
+      res.json({ success: result.verified, ...result });
+    } catch (err: any) {
+      next(err);
+    }
+  }
+);
+
+// 6. Secure ESP32 Hardware Telemetry Ingestion Endpoint (with per-device/IP rate limiting)
 const telemetryRateLimiter = createTelemetryRateLimiter();
 
 app.post(

@@ -13,6 +13,7 @@ export async function processVoiceSupportTurn({
   uid,
   idToken,
   textQuery,
+  skipTts = false,
 }: {
   audioBuffer?: Buffer;
   mimeType?: string;
@@ -20,6 +21,7 @@ export async function processVoiceSupportTurn({
   uid: string;
   idToken?: string;
   textQuery?: string;
+  skipTts?: boolean;
 }): Promise<VoiceSupportResponse> {
   const startTime = Date.now();
   const metrics: VoiceTurnMetrics = {
@@ -28,7 +30,9 @@ export async function processVoiceSupportTurn({
     ragLatencyMs: 0,
     embeddingLatencyMs: 0,
     vectorSearchLatencyMs: 0,
+    llmFirstTokenMs: 0,
     llmLatencyMs: 0,
+    ttsFirstAudioMs: 0,
     ttsLatencyMs: 0,
     totalLatencyMs: 0,
   };
@@ -134,15 +138,37 @@ export async function processVoiceSupportTurn({
     retrievedKnowledge: relevantChunks.map((r) => r.chunk),
   });
   metrics.llmLatencyMs = Date.now() - llmStart;
+  metrics.llmFirstTokenMs = llmAnswer.firstTokenMs ?? metrics.llmLatencyMs;
   if (llmAnswer.isMock) isMockResponse = true;
-  console.log(`[Pipeline] LLM answered in ${metrics.llmLatencyMs}ms: "${llmAnswer.text}"`);
+  console.log(`[Pipeline] LLM answered in ${metrics.llmLatencyMs}ms (ttft=${metrics.llmFirstTokenMs}ms): "${llmAnswer.text}"`);
 
-  // 4. Edge Text-to-Speech Synthesis
-  const ttsStart = Date.now();
-  const ttsRes = await ttsProvider.synthesize(llmAnswer.text, detectedLang);
-  metrics.ttsLatencyMs = Date.now() - ttsStart;
-  if (ttsRes.isMock) isMockResponse = true;
-  console.log(`[Pipeline] TTS generated ${ttsRes.audioBase64 ? `${ttsRes.audioBase64.length} base64 chars` : 'fallback mode'} in ${metrics.ttsLatencyMs}ms`);
+  // 4. Text-to-Speech Synthesis (skipped in progressive mode so text renders immediately)
+  let ttsRes = {
+    audioBase64: '',
+    mimeType: 'audio/wav',
+    provider: ttsProvider.name,
+    firstAudioMs: 0,
+    onDeviceFallback: false,
+    isMock: false,
+  };
+  if (!skipTts) {
+    const ttsStart = Date.now();
+    const synth = await ttsProvider.synthesize(llmAnswer.text, detectedLang);
+    metrics.ttsLatencyMs = Date.now() - ttsStart;
+    metrics.ttsFirstAudioMs = synth.firstAudioMs ?? metrics.ttsLatencyMs;
+    ttsRes = {
+      audioBase64: synth.audioBase64,
+      mimeType: synth.mimeType,
+      provider: synth.provider || ttsProvider.name,
+      firstAudioMs: synth.firstAudioMs ?? metrics.ttsLatencyMs,
+      onDeviceFallback: Boolean(synth.onDeviceFallback),
+      isMock: Boolean(synth.isMock),
+    };
+    if (ttsRes.isMock) isMockResponse = true;
+    console.log(`[Pipeline] TTS generated ${ttsRes.audioBase64 ? `${ttsRes.audioBase64.length} base64 chars (${ttsRes.mimeType})` : 'fallback mode'} in ${metrics.ttsLatencyMs}ms`);
+  } else {
+    console.log('[Pipeline] Progressive mode: returning text immediately (skipTts=true).');
+  }
 
   metrics.totalLatencyMs = Date.now() - startTime;
   console.log(`--- [Pipeline] Turn completed in ${metrics.totalLatencyMs}ms ---\n`);

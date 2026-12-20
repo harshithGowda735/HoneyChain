@@ -6,7 +6,6 @@ import { spacing, borderRadius, typography, shadows } from '../../constants/layo
 import AppCard from '../common/AppCard';
 import StatusBadge from '../common/StatusBadge';
 import { formatTemperature, formatHumidity, formatWeight } from '../../utils/formatSensorValue';
-import { formatDate } from '../../utils/formatDate';
 import { getHiveMaintenanceStatus } from '../../services/maintenanceService';
 
 export function HiveCard({ hive, onPress }) {
@@ -15,7 +14,6 @@ export function HiveCard({ hive, onPress }) {
   const hasTemp = typeof hive.temperature === 'number';
   const hasHumidity = typeof hive.humidity === 'number';
   const hasWeight = typeof hive.weight === 'number';
-  const hasBattery = typeof hive.battery === 'number';
 
   const isTempCritical = hasTemp && (hive.temperature >= 38.0 || hive.temperature <= 29.0);
   const maintenance = getHiveMaintenanceStatus(hive);
@@ -27,27 +25,20 @@ export function HiveCard({ hive, onPress }) {
       onPress={() => onPress && onPress(hive)}
       activeOpacity={0.82}
     >
-      {/* Top Header: Hive ID Badge + Name + Location + Status */}
+      {/* Top Header: Icon + Name + Location + Status */}
       <View style={styles.topRow}>
         <View style={styles.titleArea}>
           <View style={styles.hiveIconWrap}>
             <Ionicons name="cube" size={18} color={colors.primaryDark} />
           </View>
           <View style={{ flex: 1 }}>
-            <View style={styles.nameRow}>
-              <Text style={styles.nameText} numberOfLines={1}>
-                {hive.name}
-              </Text>
-              <View style={styles.idBadge}>
-                <Text style={styles.idText} numberOfLines={1}>
-                  {hive.id ? (hive.id.length > 8 ? hive.id.slice(0, 7) + '…' : hive.id) : 'HIVE'}
-                </Text>
-              </View>
-            </View>
+            <Text style={styles.nameText} numberOfLines={1}>
+              {hive.name}
+            </Text>
             <View style={styles.locationRow}>
               <Ionicons name="location-outline" size={12} color={colors.textSecondary} />
               <Text style={styles.yardText} numberOfLines={1}>
-                {hive.location || hive.yard || 'Apiary Yard'} • {hive.framesCount || 10} Frames
+                {hive.location || hive.yard || 'Apiary Yard'}
               </Text>
             </View>
           </View>
@@ -111,38 +102,6 @@ export function HiveCard({ hive, onPress }) {
           </Text>
         </View>
       </View>
-
-      {/* Card Footer: Battery / Connectivity & Reading time */}
-      <View style={styles.footerRow}>
-        <View style={styles.batteryRow}>
-          {hasBattery ? (
-            <>
-              <Ionicons
-                name={hive.battery > 50 ? 'battery-charging-outline' : 'battery-dead-outline'}
-                size={14}
-                color={hive.battery > 50 ? colors.status.healthy.indicator : colors.status.critical.indicator}
-              />
-              <Text style={styles.footerMeta}>Scale Node {hive.battery}%</Text>
-            </>
-          ) : (
-            <>
-              <Ionicons name="radio-outline" size={14} color={colors.textMuted} />
-              <Text style={styles.footerMeta}>Manual logs</Text>
-            </>
-          )}
-        </View>
-
-        <View style={styles.cardStatusMeta}>
-          <Text style={styles.cardStatusText}>
-            {typeof hive.lastReading === 'string'
-              ? hive.lastReading
-              : hive.lastReading
-              ? formatDate(hive.lastReading)
-              : 'Tap to view details'}
-          </Text>
-          <Ionicons name="chevron-forward" size={14} color={colors.primaryDark} style={{ marginLeft: 3 }} />
-        </View>
-      </View>
     </AppCard>
   );
 }
@@ -152,8 +111,8 @@ const styles = StyleSheet.create({
     padding: spacing.md + 2,
     marginBottom: spacing.md,
     borderRadius: borderRadius.xl,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
+    borderColor: colors.softAmber,
+    backgroundColor: '#FFF3CC',
     ...shadows.card,
   },
   topRow: {
@@ -173,36 +132,16 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: borderRadius.md,
-    backgroundColor: colors.backgroundSecondary,
+    backgroundColor: '#FFE8A3',
     borderWidth: 1,
-    borderColor: colors.softAmber,
+    borderColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
   },
   nameText: {
     fontSize: typography.size.md + 1,
     fontWeight: typography.weight.bold,
     color: colors.textPrimary,
-    flexShrink: 1,
-  },
-  idBadge: {
-    backgroundColor: colors.accentSoft,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: borderRadius.sm,
-    borderWidth: 1,
-    borderColor: colors.softAmber,
-  },
-  idText: {
-    fontSize: 9,
-    fontWeight: typography.weight.bold,
-    color: colors.primaryDark,
-    letterSpacing: 0.5,
   },
   locationRow: {
     flexDirection: 'row',
@@ -237,13 +176,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
     borderRadius: borderRadius.lg,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
-    marginBottom: spacing.sm,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: '#F1D99A',
   },
   telemetryItem: {
     alignItems: 'center',
@@ -274,31 +212,6 @@ const styles = StyleSheet.create({
     fontSize: typography.size.md,
     fontWeight: typography.weight.bold,
     color: colors.textPrimary,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: 4,
-  },
-  batteryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  footerMeta: {
-    fontSize: typography.size.xs - 1,
-    color: colors.textSecondary,
-    fontWeight: typography.weight.medium,
-  },
-  cardStatusMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  cardStatusText: {
-    fontSize: typography.size.xs - 1,
-    color: colors.textSecondary,
-    fontWeight: typography.weight.medium,
   },
 });
 

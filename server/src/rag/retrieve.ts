@@ -123,9 +123,20 @@ export async function retrieveRelevantChunksWithDiagnostics(
   // Sort descending by similarity
   scored.sort((a, b) => b.score - a.score);
 
-  // Filter out completely irrelevant noise
+  // Filter out completely irrelevant noise & deduplicate overlapping chunks
   const minThreshold = queryEmbedding.length > 512 ? 0.30 : 0.05;
-  const topResults = scored.filter((r) => r.score >= minThreshold).slice(0, topK);
+  const seenIds = new Set<string>();
+  const seenPrefixes = new Set<string>();
+  const topResults: RetrievalResult[] = [];
+  for (const item of scored) {
+    if (item.score < minThreshold) break;
+    const prefix = item.chunk.content.trim().slice(0, 120).toLowerCase();
+    if (seenIds.has(item.chunk.id) || seenPrefixes.has(prefix)) continue;
+    seenIds.add(item.chunk.id);
+    seenPrefixes.add(prefix);
+    topResults.push(item);
+    if (topResults.length >= topK) break;
+  }
   const vectorSearchLatencyMs = Date.now() - searchStart;
 
   if (retrievalCache.size >= MAX_RETRIEVAL_CACHE) {

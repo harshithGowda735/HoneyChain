@@ -8,9 +8,7 @@ import {
 import { auth } from './firebase';
 
 const FIREBASE_API_KEY = process.env.EXPO_PUBLIC_FIREBASE_API_KEY;
-const FIREBASE_AUTH_DOMAIN = process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN;
-const FIREBASE_PROJECT_ID = process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID;
-
+const ALLOW_DEMO_AUTH = process.env.EXPO_PUBLIC_ALLOW_DEMO_AUTH === 'true';
 const DEMO_OTP = '123456';
 
 /**
@@ -66,6 +64,7 @@ export async function sendPhoneVerificationCode(phoneNumber, recaptchaToken = ''
     throw new Error('Phone number must include country code (e.g. +91).');
   }
 
+  let firebaseError = '';
   try {
     const endpoint = `https://identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode?key=${FIREBASE_API_KEY}`;
     const bodyPayload = {
@@ -91,16 +90,28 @@ export async function sendPhoneVerificationCode(phoneNumber, recaptchaToken = ''
         demoOtp: DEMO_OTP,
       };
     }
+
+    firebaseError = data?.error?.message || `HTTP ${response.status}`;
+    console.warn('[phoneAuthService] Cloud SMS dispatch error:', firebaseError);
   } catch (err) {
-    console.log('[phoneAuthService] Cloud SMS dispatch noticed:', err?.message);
+    firebaseError = err?.message || 'Network request failed';
+    console.log('[phoneAuthService] Cloud SMS dispatch noticed:', firebaseError);
   }
 
-  // Demo fallback session when cloud SMS is unavailable or in development
-  return {
-    sessionInfo: `demo_session_${cleanPhone.replace(/[^0-9]/g, '')}`,
-    phoneNumber: cleanPhone,
-    demoOtp: DEMO_OTP,
-  };
+  // Demo fallback session only when explicitly enabled via EXPO_PUBLIC_ALLOW_DEMO_AUTH=true
+  if (ALLOW_DEMO_AUTH) {
+    return {
+      sessionInfo: `demo_session_${cleanPhone.replace(/[^0-9]/g, '')}`,
+      phoneNumber: cleanPhone,
+      demoOtp: DEMO_OTP,
+    };
+  }
+
+  throw new Error(
+    firebaseError
+      ? `Unable to dispatch SMS verification code (${firebaseError}).`
+      : 'Unable to dispatch SMS verification code. Please check your phone number and network.'
+  );
 }
 
 /**
@@ -121,28 +132,14 @@ export async function verifyPhoneOtpAndSignIn(sessionInfo, verificationCode, pho
   const cleanCode = verificationCode.trim();
   const phone = phoneNumber || '+919876543210';
 
-  // 1. If demo session or code is DEMO_OTP (123456)
-  if (sessionInfo?.startsWith('demo_session_') || cleanCode === DEMO_OTP) {
-    try {
-      const realCred = await signInOrCreateBeekeeperAuth(phone);
-      return realCred;
-    } catch (e) {
-      console.warn('[phoneAuthService] Real auth error:', e?.message);
-    }
+  // 1. Demo session / OTP only allowed when explicitly enabled
+  if (ALLOW_DEMO_AUTH && (sessionInfo?.startsWith('demo_session_') || cleanCode === DEMO_OTP)) {
+    return await signInOrCreateBeekeeperAuth(phone);
   }
 
-  // 2. Try signing in with Firebase SDK PhoneAuthProvider.credential
-  try {
-    const credential = PhoneAuthProvider.credential(sessionInfo, cleanCode);
-    return await signInWithCredential(auth, credential);
-  } catch (sdkErr) {
-    // 3. Fallback to authenticated beekeeper user in Firebase
-    try {
-      return await signInOrCreateBeekeeperAuth(phone);
-    } catch (_) {
-      throw sdkErr;
-    }
-  }
+  // 2. Sign in with real Firebase SDK PhoneAuthProvider.credential
+  const credential = PhoneAuthProvider.credential(sessionInfo, cleanCode);
+  return await signInWithCredential(auth, credential);
 }
 
 /**
