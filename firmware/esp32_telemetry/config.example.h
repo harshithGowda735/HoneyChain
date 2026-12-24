@@ -20,7 +20,7 @@
 // - Production (Railway): "https://honeychain-production.up.railway.app/api/telemetry/reading"
 // - Local dev: replace 192.168.1.50 with your computer's LAN IPv4 (`ipconfig` on Windows).
 // - DO NOT use "localhost" or "127.0.0.1" (those refer to the ESP32 itself).
-#define BACKEND_URL        "http://192.168.1.50:3001/api/telemetry/reading"
+#define BACKEND_URL        "https://honeychain-production.up.railway.app/api/telemetry/reading"
 
 // --- Hardware Device Authentication ---
 // Device ID paired with your hive in the HoneyChain mobile app (e.g. HC-ESP32-001)
@@ -31,8 +31,8 @@
 
 // --- Hardware GPIO Pin Connections ---
 #define PIN_DS18B20_DATA   4     // DS18B20 1-Wire data pin (requires 4.7kΩ pull-up to 3.3V)
-#define PIN_HX711_DOUT     21    // HX711 digital data output pin
-#define PIN_HX711_SCK      22    // HX711 serial clock pin
+#define PIN_HX711_DOUT     18    // HX711 DT / DOUT digital data output pin
+#define PIN_HX711_SCK      19    // HX711 SCK serial clock pin
 
 // --- HX711 Load Cell Calibration ---
 // NOTE: Run `firmware/hx711_calibration/hx711_calibration.ino` with a known weight

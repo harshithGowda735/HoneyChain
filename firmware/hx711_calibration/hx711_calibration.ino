@@ -6,8 +6,8 @@
 // physical load cell geometry and amplifier board.
 //
 // Hardware Connections:
-// - HX711 DT (Data)  -> ESP32 GPIO 21
-// - HX711 SCK (Clock)-> ESP32 GPIO 22
+// - HX711 DT (Data)  -> ESP32 GPIO 18
+// - HX711 SCK (Clock)-> ESP32 GPIO 19
 // - HX711 VCC        -> ESP32 3.3V ONLY (ESP32 GPIO pins are 3.3V logic tolerant)
 // - HX711 GND        -> ESP32 GND
 //
@@ -20,8 +20,8 @@
 #include <Arduino.h>
 #include <HX711.h>
 
-#define PIN_HX711_DOUT 21
-#define PIN_HX711_SCK  22
+#define PIN_HX711_DOUT 18
+#define PIN_HX711_SCK  19
 
 static HX711 scale;
 
@@ -37,7 +37,7 @@ void setup() {
 
   if (!scale.wait_ready_timeout(2000)) {
     Serial.println(F("❌ ERROR: HX711 not responding!"));
-    Serial.println(F("Please check wiring: DOUT -> GPIO 21, SCK -> GPIO 22, VCC, GND."));
+    Serial.println(F("Please check wiring: DOUT -> GPIO 18, SCK -> GPIO 19, VCC, GND."));
     while (1) { delay(1000); }
   }
 
