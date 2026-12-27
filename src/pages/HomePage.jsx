@@ -70,13 +70,31 @@ export function HomePage({
     );
   }, [hives]);
 
+  const harvestedHiveIds = React.useMemo(() => {
+    const ids = new Set();
+    batches.forEach((b) => {
+      if (b.hiveId) ids.add(b.hiveId);
+      if (Array.isArray(b.sourceHiveIds)) {
+        b.sourceHiveIds.forEach((id) => {
+          if (id) ids.add(id);
+        });
+      }
+    });
+    return ids;
+  }, [batches]);
+
+  const activeColonies = React.useMemo(
+    () => hives.filter((h) => !harvestedHiveIds.has(h.id)),
+    [hives, harvestedHiveIds]
+  );
+
   const dueInspectionHive = React.useMemo(() => {
-    for (const h of hives) {
+    for (const h of activeColonies) {
       const status = getHiveMaintenanceStatus(h);
       if (status?.isInspectionDue) return h;
     }
     return null;
-  }, [hives]);
+  }, [activeColonies]);
 
   // Compute healthy vs attention counts
   const { healthyCount, attentionCount } = React.useMemo(() => {

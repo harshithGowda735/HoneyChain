@@ -31,6 +31,7 @@ import {
  */
 export function useHiveData() {
   const { user } = useAuth();
+  const uid = user?.uid || null;
 
   const [hives, setHives] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -50,7 +51,7 @@ export function useHiveData() {
 
   // Fetch all user-owned data with instant local hydration + non-blocking background sync
   const loadUserData = useCallback(async () => {
-    if (!user?.uid) {
+    if (!uid) {
       setHives([]);
       setBatches([]);
       setActivities([]);
@@ -61,8 +62,8 @@ export function useHiveData() {
 
     // 1. Immediately hydrate from local storage (0ms - prevents app reload freezing!)
     const [localH, localB] = await Promise.all([
-      getLocalHives(user.uid),
-      getLocalBatches(user.uid),
+      getLocalHives(uid),
+      getLocalBatches(uid),
     ]);
     if (localH.length > 0 || localB.length > 0) {
       setHives(localH);
@@ -76,9 +77,9 @@ export function useHiveData() {
     // 2. Fetch fresh remote data in background with fast timeout
     try {
       const [hivesData, batchesData, activitiesData] = await Promise.all([
-        getUserHives(user.uid),
-        getUserBatches(user.uid),
-        getUserActivities(user.uid, 15),
+        getUserHives(uid),
+        getUserBatches(uid),
+        getUserActivities(uid, 15),
       ]);
 
       if (hivesData && hivesData.length > 0) setHives(hivesData);
@@ -89,14 +90,24 @@ export function useHiveData() {
     } finally {
       setLoading(false);
     }
-  }, [user?.uid]);
+  }, [uid]);
 
   // Load data whenever authenticated user changes & attach live Firestore onSnapshot listener
   useEffect(() => {
-    loadUserData();
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        loadUserData();
+      }
+    });
 
-    if (!user?.uid) return undefined;
-    const unsubscribe = subscribeToUserHives(user.uid, (liveHives) => {
+    if (!uid) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const unsubscribe = subscribeToUserHives(uid, (liveHives) => {
       if (Array.isArray(liveHives)) {
         setHives(liveHives);
         setLoading(false);
@@ -104,9 +115,10 @@ export function useHiveData() {
     });
 
     return () => {
+      cancelled = true;
       if (typeof unsubscribe === 'function') unsubscribe();
     };
-  }, [loadUserData, user?.uid]);
+  }, [loadUserData, uid]);
 
   // Aggregated Apiary Statistics computed strictly from real Firestore data
   const stats = useMemo(() => {

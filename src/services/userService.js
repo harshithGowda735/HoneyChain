@@ -81,13 +81,10 @@ export async function createUserProfile(uid, data = {}) {
 
   // 1. Check existing local or remote profile
   const existingLocal = await getLocalProfile(uid);
-  if (existingLocal) {
-    // Preserve already established profile fields
-    const merged = { ...existingLocal, ...data };
-    await saveLocalProfile(uid, merged);
-  }
-
-  const isComplete = data.isProfileComplete !== undefined ? Boolean(data.isProfileComplete) : true;
+  const resolvedIsComplete =
+    data.isProfileComplete !== undefined
+      ? Boolean(data.isProfileComplete)
+      : existingLocal?.isProfileComplete === true;
 
   const baseProfile = {
     id: uid,
@@ -101,12 +98,19 @@ export async function createUserProfile(uid, data = {}) {
     entityType: data.entityType || 'farmer', // 'farmer' | 'fpo_shg' | 'enterprise'
     preferredLanguage: data.preferredLanguage || 'en',
     photoUrl: data.photoUrl || existingLocal?.photoUrl || null,
-    isProfileComplete: isComplete,
+    isProfileComplete: resolvedIsComplete,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
 
-  const finalProfile = existingLocal ? { ...existingLocal, ...data } : baseProfile;
+  const finalProfile = existingLocal
+    ? {
+        ...existingLocal,
+        ...data,
+        displayName: data.displayName || existingLocal.displayName || 'Beekeeper',
+        isProfileComplete: resolvedIsComplete,
+      }
+    : baseProfile;
 
   // Save locally first so profile data is never lost
   await saveLocalProfile(uid, finalProfile);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Modal,
   View,
@@ -29,6 +29,36 @@ const FLORAL_SUGGESTIONS = [
 export function RecordHarvestModal({
   visible,
   hives = [],
+  batches = [],
+  onClose,
+  onSubmitHarvest,
+  onOpenAddHive,
+  onViewQrForBatch,
+}) {
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent={true}
+      onRequestClose={onClose}
+    >
+      {visible ? (
+        <RecordHarvestModalContent
+          hives={hives}
+          batches={batches}
+          onClose={onClose}
+          onSubmitHarvest={onSubmitHarvest}
+          onOpenAddHive={onOpenAddHive}
+          onViewQrForBatch={onViewQrForBatch}
+        />
+      ) : null}
+    </Modal>
+  );
+}
+
+function RecordHarvestModalContent({
+  hives = [],
+  batches = [],
   onClose,
   onSubmitHarvest,
   onOpenAddHive,
@@ -36,9 +66,30 @@ export function RecordHarvestModal({
 }) {
   const { t } = useLanguage();
 
-  // Form State
-  const [selectedHiveIds, setSelectedHiveIds] = useState([]);
-  const [harvestDate, setHarvestDate] = useState('');
+  // Exclude hives that already have a harvested batch
+  const harvestedHiveIds = useMemo(() => {
+    const ids = new Set();
+    batches.forEach((b) => {
+      if (b?.hiveId) ids.add(b.hiveId);
+      if (Array.isArray(b?.sourceHiveIds)) {
+        b.sourceHiveIds.forEach((id) => {
+          if (id) ids.add(id);
+        });
+      }
+    });
+    return ids;
+  }, [batches]);
+
+  const availableHives = useMemo(
+    () => hives.filter((h) => !harvestedHiveIds.has(h.id)),
+    [hives, harvestedHiveIds]
+  );
+
+  // Form State (initialized fresh each time modal opens)
+  const [selectedHiveIds, setSelectedHiveIds] = useState(() =>
+    availableHives.length === 1 ? [availableHives[0].id] : []
+  );
+  const [harvestDate, setHarvestDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [quantity, setQuantity] = useState('');
   const [honeyType, setHoneyType] = useState('');
   const [moisture, setMoisture] = useState('');
@@ -48,26 +99,6 @@ export function RecordHarvestModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [createdBatch, setCreatedBatch] = useState(null);
-
-  // Initialize defaults when modal opens
-  useEffect(() => {
-    if (visible) {
-      setHarvestDate(new Date().toISOString().split('T')[0]);
-      setQuantity('');
-      setHoneyType('');
-      setMoisture('');
-      setNotes('');
-      setFormError('');
-      setCreatedBatch(null);
-
-      // Pre-select first hive if available
-      if (hives.length === 1) {
-        setSelectedHiveIds([hives[0].id]);
-      } else {
-        setSelectedHiveIds([]);
-      }
-    }
-  }, [visible, hives]);
 
   const toggleHiveSelection = (hiveId) => {
     setSelectedHiveIds((prev) => {
@@ -80,10 +111,10 @@ export function RecordHarvestModal({
   };
 
   const handleSelectAllHives = () => {
-    if (selectedHiveIds.length === hives.length) {
+    if (selectedHiveIds.length === availableHives.length) {
       setSelectedHiveIds([]);
     } else {
-      setSelectedHiveIds(hives.map((h) => h.id));
+      setSelectedHiveIds(availableHives.map((h) => h.id));
     }
   };
 
@@ -108,7 +139,7 @@ export function RecordHarvestModal({
     setIsSubmitting(true);
 
     try {
-      const selectedHivesList = hives.filter((h) => selectedHiveIds.includes(h.id));
+      const selectedHivesList = availableHives.filter((h) => selectedHiveIds.includes(h.id));
       const sourceHives = selectedHivesList.map((h) => ({
         id: h.id,
         name: h.name,
@@ -143,12 +174,6 @@ export function RecordHarvestModal({
   };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent={true}
-      onRequestClose={onClose}
-    >
       <View style={styles.overlay}>
         <View style={styles.container}>
           {/* Header */}
@@ -230,24 +255,26 @@ export function RecordHarvestModal({
               <View style={styles.formSection}>
                 <View style={styles.sectionHeaderRow}>
                   <Text style={styles.sectionTitle}>{t('selectSourceHives')}</Text>
-                  {hives.length > 1 && (
+                  {availableHives.length > 1 && (
                     <TouchableOpacity onPress={handleSelectAllHives}>
                       <Text style={styles.selectAllText}>
-                        {selectedHiveIds.length === hives.length ? 'Deselect All' : 'Select All'}
+                        {selectedHiveIds.length === availableHives.length ? 'Deselect All' : 'Select All'}
                       </Text>
                     </TouchableOpacity>
                   )}
                 </View>
 
-                {hives.length === 0 ? (
+                {availableHives.length === 0 ? (
                   <View style={styles.noHivesWarning}>
                     <Ionicons name="warning-outline" size={24} color={colors.warning} />
                     <Text style={styles.noHivesText}>
-                      No colonies registered yet. Register at least one hive to record a harvest.
+                      {hives.length === 0
+                        ? 'No colonies registered yet. Register at least one hive to record a harvest.'
+                        : 'All registered colonies have already been harvested. Add a new colony to record another harvest.'}
                     </Text>
                     {onOpenAddHive && (
                       <AppButton
-                        title="Add First Colony"
+                        title={hives.length === 0 ? 'Add First Colony' : 'Add Colony'}
                         variant="primary"
                         size="sm"
                         onPress={onOpenAddHive}
@@ -256,7 +283,7 @@ export function RecordHarvestModal({
                   </View>
                 ) : (
                   <View style={styles.hivesGrid}>
-                    {hives.map((hive) => {
+                    {availableHives.map((hive) => {
                       const isSelected = selectedHiveIds.includes(hive.id);
                       return (
                         <TouchableOpacity
@@ -401,7 +428,7 @@ export function RecordHarvestModal({
                 variant="primary"
                 size="lg"
                 loading={isSubmitting}
-                disabled={isSubmitting || hives.length === 0}
+                disabled={isSubmitting || availableHives.length === 0}
                 onPress={handleSubmit}
                 style={styles.submitBtn}
               />
@@ -409,7 +436,6 @@ export function RecordHarvestModal({
           )}
         </View>
       </View>
-    </Modal>
   );
 }
 

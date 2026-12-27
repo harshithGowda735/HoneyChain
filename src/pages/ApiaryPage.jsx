@@ -53,6 +53,7 @@ export function ApiaryPage({
   onAddReading,
   onOpenScanner,
   onOpenPublicVerify,
+  verifiedBatchCodes = {},
 }) {
   const { user } = useAuth();
   const { t } = useLanguage();
@@ -567,16 +568,35 @@ export function ApiaryPage({
                           <Text style={styles.batchActionBtnText}>View QR Code</Text>
                         </TouchableOpacity>
 
-                        {onOpenPublicVerify && (
-                          <TouchableOpacity
-                            style={styles.batchVerifyBtn}
-                            onPress={() => onOpenPublicVerify(batchCode)}
-                            activeOpacity={0.75}
-                          >
-                            <Ionicons name="checkmark-seal-outline" size={15} color={colors.sage} />
-                            <Text style={styles.batchVerifyBtnText}>Verify Certificate</Text>
-                          </TouchableOpacity>
-                        )}
+                        {onOpenPublicVerify && (() => {
+                          const isCertVerified =
+                            batch.blockchainStatus === 'anchored' ||
+                            Boolean(verifiedBatchCodes?.[String(batchCode).trim().toUpperCase()]);
+                          return (
+                            <TouchableOpacity
+                              style={[
+                                styles.batchVerifyBtn,
+                                isCertVerified && styles.batchVerifyBtnVerified,
+                              ]}
+                              onPress={() => onOpenPublicVerify(batchCode)}
+                              activeOpacity={0.75}
+                            >
+                              <Ionicons
+                                name={isCertVerified ? 'checkmark-circle' : 'shield-checkmark-outline'}
+                                size={15}
+                                color={isCertVerified ? colors.status.healthy.indicator : colors.sage}
+                              />
+                              <Text
+                                style={[
+                                  styles.batchVerifyBtnText,
+                                  isCertVerified && styles.batchVerifyBtnTextVerified,
+                                ]}
+                              >
+                                {isCertVerified ? 'Verified' : 'Verify Certificate'}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })()}
                       </View>
                     </AppCard>
                   );
@@ -932,6 +952,7 @@ export function ApiaryPage({
       <RecordHarvestModal
         visible={recordHarvestVisible}
         hives={hives}
+        batches={batches}
         onClose={() => setRecordHarvestVisible(false)}
         onSubmitHarvest={async (harvestPayload) => {
           if (onAddBatch) {
@@ -1116,19 +1137,20 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   batchCard: {
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-    borderRadius: borderRadius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
+    borderRadius: borderRadius.xl,
+    minHeight: 152,
   },
   batchTopRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
+    gap: spacing.md,
+    marginBottom: spacing.md,
   },
   batchJarWrap: {
-    width: 38,
-    height: 38,
+    width: 46,
+    height: 46,
     borderRadius: borderRadius.md,
     backgroundColor: colors.backgroundSecondary,
     alignItems: 'center',
@@ -1140,28 +1162,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 2,
+    marginBottom: 4,
   },
   batchCodeText: {
-    fontSize: typography.size.sm,
+    fontSize: typography.size.md,
     fontWeight: typography.weight.bold,
     color: colors.textPrimary,
   },
   batchHoneyType: {
-    fontSize: typography.size.xs + 1,
+    fontSize: typography.size.sm,
     color: colors.primaryDark,
     fontWeight: typography.weight.semibold,
   },
   batchDateText: {
-    fontSize: typography.size.xs - 1,
+    fontSize: typography.size.xs,
     color: colors.textSecondary,
-    marginTop: 2,
+    marginTop: 4,
   },
   batchActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingTop: spacing.xs,
+    paddingTop: spacing.md,
     borderTopWidth: 1,
     borderTopColor: colors.surfaceBorder,
   },
@@ -1170,15 +1192,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    borderRadius: borderRadius.sm,
+    paddingVertical: 11,
+    borderRadius: borderRadius.md,
     backgroundColor: colors.backgroundSecondary,
-    gap: 4,
+    gap: 6,
     borderWidth: 1,
     borderColor: colors.softAmber,
   },
   batchActionBtnText: {
-    fontSize: typography.size.xs,
+    fontSize: typography.size.xs + 1,
     fontWeight: typography.weight.bold,
     color: colors.primaryDark,
   },
@@ -1187,17 +1209,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    borderRadius: borderRadius.sm,
+    paddingVertical: 11,
+    borderRadius: borderRadius.md,
     backgroundColor: colors.sageLight,
-    gap: 4,
+    gap: 6,
     borderWidth: 1,
     borderColor: colors.sage,
   },
   batchVerifyBtnText: {
-    fontSize: typography.size.xs,
+    fontSize: typography.size.xs + 1,
     fontWeight: typography.weight.bold,
     color: colors.sageDark,
+  },
+  batchVerifyBtnVerified: {
+    backgroundColor: colors.status.healthy.bg,
+    borderColor: colors.status.healthy.indicator,
+  },
+  batchVerifyBtnTextVerified: {
+    color: colors.status.healthy.text,
   },
   errorAlert: {
     flexDirection: 'row',

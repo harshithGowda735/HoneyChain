@@ -14,6 +14,10 @@ import {
   getBlockchainStatus,
   verifyBatchOnChain,
 } from './services/blockchainAnchor';
+import {
+  getPublicBatchVerificationData,
+  renderPublicVerificationHtml,
+} from './services/publicVerification';
 import { authorizeBatchAnchor } from './services/batchAuthorization';
 import {
   validateDeviceApiKey,
@@ -99,6 +103,36 @@ const handleHealth = async (_req: Request, res: Response): Promise<void> => {
 
 app.get('/health', handleHealth);
 app.get('/api/health', handleHealth);
+
+// 1b. Public QR Batch Verification Endpoints (No authentication required)
+app.get('/api/public/batches/:batchCode', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const batchCode = String(req.params.batchCode || '').trim();
+    const loader = app.locals.getPublicBatchVerificationData || getPublicBatchVerificationData;
+    const data = await loader(batchCode);
+    if (!data) {
+      res.status(404).json({
+        found: false,
+        error: `Honey batch '${batchCode}' not found.`,
+      });
+      return;
+    }
+    res.json(data);
+  } catch (err: any) {
+    next(err);
+  }
+});
+
+app.get('/verify/:batchId', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const batchId = String(req.params.batchId || '').trim();
+    const loader = app.locals.getPublicBatchVerificationData || getPublicBatchVerificationData;
+    const data = await loader(batchId);
+    res.status(data ? 200 : 404).type('html').send(renderPublicVerificationHtml(batchId, data));
+  } catch (err: any) {
+    next(err);
+  }
+});
 
 // 2. Direct TTS Endpoint for Instant Greeting Voice Synthesis
 app.post(

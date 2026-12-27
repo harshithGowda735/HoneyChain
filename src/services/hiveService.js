@@ -72,26 +72,24 @@ export async function getUserHives(uid) {
     const q = query(hivesRef, where('ownerUid', '==', uid));
     const snapshot = await withTimeout(getDocs(q), 2000);
 
-    if (!snapshot.empty) {
-      const hives = snapshot.docs.map((docSnap) => ({
-        id: docSnap.id,
-        ...docSnap.data(),
-      }));
+    const hives = snapshot.docs.map((docSnap) => ({
+      id: docSnap.id,
+      ...docSnap.data(),
+    }));
 
-      // Sort descending by creation timestamp
-      const sorted = hives.sort((a, b) => {
-        const timeA = a.createdAt?.toMillis
-          ? a.createdAt.toMillis()
-          : (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.createdAt || 0).getTime());
-        const timeB = b.createdAt?.toMillis
-          ? b.createdAt.toMillis()
-          : (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : new Date(b.createdAt || 0).getTime());
-        return timeB - timeA;
-      });
+    // Sort descending by creation timestamp
+    const sorted = hives.sort((a, b) => {
+      const timeA = a.createdAt?.toMillis
+        ? a.createdAt.toMillis()
+        : (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.createdAt || 0).getTime());
+      const timeB = b.createdAt?.toMillis
+        ? b.createdAt.toMillis()
+        : (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : new Date(b.createdAt || 0).getTime());
+      return timeB - timeA;
+    });
 
-      await saveLocalHives(uid, sorted);
-      return sorted;
-    }
+    await saveLocalHives(uid, sorted);
+    return sorted;
   } catch (err) {
     // Cloud access failed or permissions pending — return local cache
     console.log('[HiveService] Firestore fetch notice, using local cache:', err?.message);

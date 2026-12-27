@@ -39,6 +39,16 @@ const PUBLIC_BATCH_ALLOWLIST = [
   'blockchainAnchor',
 ];
 
+export function getPublicVerificationUrl(batchCode) {
+  const normalized = String(batchCode || '').trim().toUpperCase();
+  const baseUrl = (
+    process.env.EXPO_PUBLIC_PUBLIC_VERIFY_BASE_URL ||
+    process.env.EXPO_PUBLIC_API_URL ||
+    'https://honeychain-production.up.railway.app'
+  ).replace(/\/+$/, '');
+  return `${baseUrl}/verify/${encodeURIComponent(normalized)}`;
+}
+
 export function sanitizePublicBatchRecord(record) {
   if (!record || typeof record !== 'object') return null;
   const sanitized = {};
@@ -182,7 +192,7 @@ export async function syncPublicBatchRecord(batchId, batchData, sourceHive) {
     status: batchData.status || 'Harvested',
     verified: true,
     publishedAt: new Date().toISOString(),
-    verificationUrl: batchData.verificationUrl || `https://honeychain.app/verify/${batchCode}`,
+    verificationUrl: getPublicVerificationUrl(batchCode),
     blockchainStatus: batchData.blockchainStatus || ANCHOR_STATES.NOT_ANCHORED,
     blockchainAnchor: batchData.blockchainAnchor || null,
   };
@@ -221,7 +231,7 @@ export async function createBatch(uid, batchData) {
 
   const randomSuffix = Math.floor(1000 + Math.random() * 9000);
   const batchCode = batchData.batchCode?.trim().toUpperCase() || `HC-${new Date().getFullYear()}-${randomSuffix}`;
-  const verificationUrl = `https://honeychain.app/verify/${batchCode}`;
+  const verificationUrl = getPublicVerificationUrl(batchCode);
 
   const newId = `batch_${Date.now()}`;
   const newBatch = {
@@ -347,6 +357,21 @@ export async function getPublicBatchVerification(batchCode) {
   } catch (err) {
     console.log('[BatchService] Public verification fallback:', err?.message);
   }
+
+  // Fallback to public backend API when Firestore client cache/rules cannot read directly
+  try {
+    const apiBase = (
+      process.env.EXPO_PUBLIC_API_URL ||
+      'https://honeychain-production.up.railway.app'
+    ).replace(/\/+$/, '');
+    const res = await fetch(`${apiBase}/api/public/batches/${encodeURIComponent(batchCode.trim().toUpperCase())}`);
+    if (res.ok) {
+      const apiData = await res.json();
+      if (apiData && apiData.found) {
+        return sanitizePublicBatchRecord(apiData);
+      }
+    }
+  } catch (_) {}
 
   return null;
 }
