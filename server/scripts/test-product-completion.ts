@@ -10,6 +10,10 @@ import {
 } from '../src/services/blockchainAnchor';
 import { authorizeBatchAnchor } from '../src/services/batchAuthorization';
 import {
+  getPublicBatchVerificationData,
+  renderPublicVerificationHtml,
+} from '../src/services/publicVerification';
+import {
   validateTelemetryPayload,
   validateDeviceApiKey,
   processTelemetryIngestion,
@@ -466,6 +470,106 @@ async function runTests() {
 
     delete app.locals.verifyAuthToken;
     delete app.locals.authorizeBatchAnchor;
+
+    // Public QR GET /api/public/batches/:batchCode & GET /verify/:batchId tests
+    const mockPublicDb = {
+      collection(col: string) {
+        if (col === 'public_batches') {
+          return {
+            doc(id: string) {
+              return {
+                async get() {
+                  if (id !== 'HC-2026-1001') return { exists: false, data: () => undefined };
+                  return {
+                    exists: true,
+                    data: () => ({
+                      batchCode: 'HC-2026-1001',
+                      honeyType: 'Multifloral',
+                      harvestDate: '2026-12-11',
+                      quantity: 12.5,
+                      unit: 'kg',
+                      hiveId: 'hive_A',
+                      originApiary: 'Cauvery Honey Farm',
+                      originLocation: 'Kodagu',
+                      ownerUid: 'private_owner_secret',
+                      phoneNumber: '+919999999999',
+                      blockchainStatus: 'anchored',
+                      blockchainAnchor: { status: 'anchored', txHash: '0xabc123', networkName: 'Polygon Amoy' },
+                    }),
+                  };
+                },
+              };
+            },
+          };
+        }
+        if (col === 'hives') {
+          return {
+            doc(id: string) {
+              return {
+                async get() {
+                  if (id !== 'hive_A') return { exists: false, data: () => undefined };
+                  return {
+                    exists: true,
+                    data: () => ({ name: 'Colony Alpha', temperature: 34.6, lastReadingAt: '2026-12-27T12:00:00Z' }),
+                  };
+                },
+              };
+            },
+          };
+        }
+        return {
+          where() {
+            return { limit() { return { async get() { return { empty: true, docs: [] }; } }; } };
+          },
+        };
+      },
+    } as any;
+
+    const verifiedPublic = await getPublicBatchVerificationData(
+      'HC-2026-1001',
+      mockPublicDb,
+      async () => ({
+        status: 'verified',
+        verified: true,
+        batchCode: 'HC-2026-1001',
+        recomputedDigest: '0x111',
+        onChainDigest: '0x111',
+        anchoredBy: '0xreg',
+        anchoredAt: '2026-12-27T12:00:00Z',
+        custodyStage: 0,
+        chainId: 80002,
+        networkName: 'Polygon Amoy',
+        contractAddress: '0xcontract',
+      })
+    );
+    assert(verifiedPublic);
+    assert.strictEqual(verifiedPublic!.blockchainStatus, 'verified');
+    assert.strictEqual(verifiedPublic!.hiveTemperature, 34.6);
+    assert.strictEqual('ownerUid' in verifiedPublic!, false);
+    assert.strictEqual('phoneNumber' in verifiedPublic!, false);
+
+    app.locals.getPublicBatchVerificationData = async (code: string) =>
+      code.toUpperCase() === 'HC-2026-1001' ? verifiedPublic : null;
+
+    const publicJsonRes = await requestJson(address.port, 'GET', '/api/public/batches/HC-2026-1001');
+    assert.strictEqual(publicJsonRes.status, 200);
+    assert.strictEqual(publicJsonRes.data.batchCode, 'HC-2026-1001');
+    assert.strictEqual(publicJsonRes.data.blockchainStatus, 'verified');
+
+    const missingJsonRes = await requestJson(address.port, 'GET', '/api/public/batches/HC-MISSING');
+    assert.strictEqual(missingJsonRes.status, 404);
+
+    const htmlRes = await fetch(`http://127.0.0.1:${address.port}/verify/HC-2026-1001`);
+    const htmlBody = await htmlRes.text();
+    assert.strictEqual(htmlRes.status, 200);
+    assert(htmlBody.includes('HC-2026-1001'));
+    assert(htmlBody.includes('VERIFIED ON-CHAIN'));
+    assert(htmlBody.includes('34.6 °C'));
+
+    const missingHtml = renderPublicVerificationHtml('HC-MISSING', null);
+    assert(missingHtml.includes('BATCH NOT FOUND'));
+
+    delete app.locals.getPublicBatchVerificationData;
 
     console.log('✅ PASS: HTTP security enforcement, anchor ownership (403/404/401) & public QR PII isolation');
   } finally {

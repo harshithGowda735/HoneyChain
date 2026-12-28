@@ -38,10 +38,11 @@ export function HomePage({
   const { t } = useLanguage();
   const [refreshing, setRefreshing] = React.useState(false);
 
-  // 1. Evaluate Temperature State Transitions & Trigger Phone Notifications
+  // 1. Evaluate Temperature State Transitions & Trigger Phone Notifications (real hives only)
   React.useEffect(() => {
-    if (user?.uid && hives.length > 0) {
-      evaluateHivesTelemetry(user.uid, hives).catch((err) =>
+    const realHives = hives.filter((h) => !h.isDemo);
+    if (user?.uid && realHives.length > 0) {
+      evaluateHivesTelemetry(user.uid, realHives).catch((err) =>
         console.log('[HomePage] Telemetry evaluation notice:', err?.message)
       );
     }
@@ -70,13 +71,31 @@ export function HomePage({
     );
   }, [hives]);
 
+  const harvestedHiveIds = React.useMemo(() => {
+    const ids = new Set();
+    batches.forEach((b) => {
+      if (b.hiveId) ids.add(b.hiveId);
+      if (Array.isArray(b.sourceHiveIds)) {
+        b.sourceHiveIds.forEach((id) => {
+          if (id) ids.add(id);
+        });
+      }
+    });
+    return ids;
+  }, [batches]);
+
+  const activeColonies = React.useMemo(
+    () => hives.filter((h) => !harvestedHiveIds.has(h.id)),
+    [hives, harvestedHiveIds]
+  );
+
   const dueInspectionHive = React.useMemo(() => {
-    for (const h of hives) {
+    for (const h of activeColonies) {
       const status = getHiveMaintenanceStatus(h);
       if (status?.isInspectionDue) return h;
     }
     return null;
-  }, [hives]);
+  }, [activeColonies]);
 
   // Compute healthy vs attention counts
   const { healthyCount, attentionCount } = React.useMemo(() => {
@@ -138,7 +157,7 @@ export function HomePage({
               {t('welcome')}, {beekeeperName}
             </Text>
             <Text style={styles.greetingSub}>
-              {hasHives ? `${hives.length} active colonies producing raw honey` : 'Welcome to your digital apiary'}
+              {hasHives ? `${activeColonies.length} active colonies producing raw honey` : 'Welcome to your digital apiary'}
             </Text>
           </View>
 
@@ -256,10 +275,10 @@ export function HomePage({
               )}
             </View>
           </View>
-          <Text style={styles.statValue}>{stats?.totalHives || 0}</Text>
+          <Text style={styles.statValue}>{activeColonies.length}</Text>
           <Text style={styles.statLabel}>{t('registeredHives')}</Text>
           <Text style={styles.statSub}>
-            {stats?.totalHives === 1 ? '1 active colony' : `${stats?.totalHives || 0} active colonies`}
+            {activeColonies.length === 1 ? '1 active colony' : `${activeColonies.length} active colonies`}
           </Text>
         </AppCard>
 

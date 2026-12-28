@@ -72,8 +72,12 @@ function testPublicQrAllowlistSanitization() {
   const batchSrc = fs.readFileSync(batchServicePath, 'utf-8');
 
   assert(
-    /PUBLIC_BATCH_ALLOWLIST/.test(batchSrc) && /sanitizePublicBatchRecord/.test(batchSrc),
-    'batchService.js must enforce an explicit PUBLIC_BATCH_ALLOWLIST sanitizer'
+    /getPublicVerificationUrl/.test(batchSrc) && /\/verify\/\$\{encodeURIComponent/.test(batchSrc),
+    'batchService.js must generate unique /verify/<BATCH_CODE> URLs'
+  );
+  assert(
+    !/https:\/\/honeychain\.app\/verify\//.test(batchSrc),
+    'batchService.js must not hardcode unhosted honeychain.app domain'
   );
   assert(
     /return sanitizePublicBatchRecord\(snap\.data\(\)\)/.test(batchSrc),

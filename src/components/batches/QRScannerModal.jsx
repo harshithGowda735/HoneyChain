@@ -8,7 +8,6 @@ import {
   TextInput,
   Alert,
 } from 'react-native';
-import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../../constants/colors';
 import { spacing, borderRadius, typography } from '../../constants/layout';
@@ -17,10 +16,7 @@ import { useLanguage } from '../../context/LanguageContext';
 
 export function QRScannerModal({ visible, onClose, onScanSuccess }) {
   const { t } = useLanguage();
-  const [permission, requestPermission] = useCameraPermissions();
-  const [scanned, setScanned] = useState(false);
   const [manualCode, setManualCode] = useState('');
-  const [inputMode, setInputMode] = useState('camera'); // 'camera' | 'manual'
 
   const extractBatchCode = (rawData) => {
     if (!rawData) return '';
@@ -41,22 +37,6 @@ export function QRScannerModal({ visible, onClose, onScanSuccess }) {
     }
 
     return trimmed;
-  };
-
-  const handleBarcodeScanned = ({ data }) => {
-    if (scanned) return;
-    setScanned(true);
-
-    const code = extractBatchCode(data);
-    if (!code) {
-      Alert.alert('Invalid QR Code', 'The scanned QR code is not a recognized HoneyChain batch identifier.', [
-        { text: t('retry'), onPress: () => setScanned(false) },
-      ]);
-      return;
-    }
-
-    onScanSuccess(code);
-    setScanned(false);
   };
 
   const handleManualSubmit = () => {
@@ -85,155 +65,46 @@ export function QRScannerModal({ visible, onClose, onScanSuccess }) {
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>{t('publicVerifyTitle')}</Text>
-            <Text style={styles.headerSub}>{t('verifyJarDesc')}</Text>
+            <Text style={styles.headerSub}>Enter batch code to verify honey provenance without logging in.</Text>
           </View>
         </View>
 
-        {/* Mode Switcher Tabs */}
-        <View style={styles.modeTabs}>
-          <TouchableOpacity
-            style={[styles.modeTab, inputMode === 'camera' && styles.modeTabActive]}
-            onPress={() => {
-              setInputMode('camera');
-              setScanned(false);
-            }}
-          >
-            <Ionicons
-              name="camera-outline"
-              size={18}
-              color={inputMode === 'camera' ? colors.primary : colors.textMuted}
-            />
-            <Text
-              style={[
-                styles.modeTabText,
-                inputMode === 'camera' && styles.modeTabTextActive,
-              ]}
-            >
-              {t('scanQrBtn')}
+        {/* Batch Code Entry */}
+        <View style={styles.manualContainer}>
+          <View style={styles.manualCard}>
+            <View style={styles.manualIconCircle}>
+              <Ionicons name="document-text-outline" size={32} color={colors.primary} />
+            </View>
+            <Text style={styles.manualTitle}>{t('manualEntryTitle')}</Text>
+            <Text style={styles.manualSub}>
+              Enter the batch code printed on the jar label (e.g. HC-2026-1042)
             </Text>
-          </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.modeTab, inputMode === 'manual' && styles.modeTabActive]}
-            onPress={() => setInputMode('manual')}
-          >
-            <Ionicons
-              name="keypad-outline"
-              size={18}
-              color={inputMode === 'manual' ? colors.primary : colors.textMuted}
-            />
-            <Text
-              style={[
-                styles.modeTabText,
-                inputMode === 'manual' && styles.modeTabTextActive,
-              ]}
-            >
-              {t('enterCodeManual')}
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Mode 1: Camera Scanner */}
-        {inputMode === 'camera' && (
-          <View style={styles.cameraContainer}>
-            {!permission ? (
-              <View style={styles.permissionBox}>
-                <Text style={styles.permissionText}>{t('loading')}</Text>
-              </View>
-            ) : !permission.granted ? (
-              <View style={styles.permissionBox}>
-                <View style={styles.permissionIconCircle}>
-                  <Ionicons name="camera-outline" size={40} color={colors.accentDeep} />
-                </View>
-                <Text style={styles.permissionTitle}>Camera Access Required</Text>
-                <Text style={styles.permissionText}>
-                  {t('cameraPermissionNeeded')}
-                </Text>
-                <AppButton
-                  title={t('grantPermission')}
-                  iconName="shield-checkmark-outline"
-                  variant="primary"
-                  size="md"
-                  onPress={requestPermission}
-                  style={styles.permissionBtn}
-                />
-                <TouchableOpacity onPress={() => setInputMode('manual')}>
-                  <Text style={styles.fallbackManualLink}>
-                    Or enter batch code manually →
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.scannerWrapper}>
-                <CameraView
-                  style={styles.camera}
-                  facing="back"
-                  barcodeScannerSettings={{
-                    barcodeTypes: ['qr'],
-                  }}
-                  onBarcodeScanned={scanned ? undefined : handleBarcodeScanned}
-                />
-                <View style={styles.overlay}>
-                  <View style={styles.unfocusedTop} />
-                  <View style={styles.centerRow}>
-                    <View style={styles.unfocusedSide} />
-                    <View style={styles.scanTarget}>
-                      <View style={[styles.corner, styles.cornerTL]} />
-                      <View style={[styles.corner, styles.cornerTR]} />
-                      <View style={[styles.corner, styles.cornerBL]} />
-                      <View style={[styles.corner, styles.cornerBR]} />
-                    </View>
-                    <View style={styles.unfocusedSide} />
-                  </View>
-                  <View style={styles.unfocusedBottom}>
-                    <Text style={styles.scanInstruction}>
-                      Align jar label QR code inside the frame
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* Mode 2: Manual Code Entry */}
-        {inputMode === 'manual' && (
-          <View style={styles.manualContainer}>
-            <View style={styles.manualCard}>
-              <View style={styles.manualIconCircle}>
-                <Ionicons name="document-text-outline" size={32} color={colors.primary} />
-              </View>
-              <Text style={styles.manualTitle}>{t('manualEntryTitle')}</Text>
-              <Text style={styles.manualSub}>
-                Enter the batch code printed on the jar label (e.g. HC-2026-1042)
-              </Text>
-
-              <View style={styles.inputWrapper}>
-                <Ionicons name="barcode-outline" size={20} color={colors.textMuted} style={styles.inputIcon} />
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="HC-2026-XXXX"
-                  placeholderTextColor={colors.textMuted}
-                  value={manualCode}
-                  onChangeText={(val) => setManualCode(val.toUpperCase())}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  autoFocus
-                />
-              </View>
-
-              <AppButton
-                title="Verify Batch Record"
-                iconName="search-outline"
-                variant="primary"
-                size="lg"
-                disabled={!manualCode.trim()}
-                onPress={handleManualSubmit}
-                style={styles.submitBtn}
+            <View style={styles.inputWrapper}>
+              <Ionicons name="barcode-outline" size={20} color={colors.textMuted} style={styles.inputIcon} />
+              <TextInput
+                style={styles.textInput}
+                placeholder="HC-2026-XXXX"
+                placeholderTextColor={colors.textMuted}
+                value={manualCode}
+                onChangeText={(val) => setManualCode(val.toUpperCase())}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                autoFocus
               />
             </View>
+
+            <AppButton
+              title="Verify Batch Record"
+              iconName="search-outline"
+              variant="primary"
+              size="lg"
+              disabled={!manualCode.trim()}
+              onPress={handleManualSubmit}
+              style={styles.submitBtn}
+            />
           </View>
-        )}
+        </View>
       </View>
     </Modal>
   );
@@ -247,9 +118,9 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
+    paddingTop: spacing.xl + 16,
     paddingBottom: spacing.md,
+    paddingHorizontal: spacing.lg,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.surfaceBorder,
@@ -268,150 +139,6 @@ const styles = StyleSheet.create({
     fontSize: typography.size.xs,
     color: colors.textSecondary,
     marginTop: 1,
-  },
-  modeTabs: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.surfaceBorder,
-  },
-  modeTab: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: spacing.md,
-    gap: spacing.xs,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  modeTabActive: {
-    borderBottomColor: colors.primary,
-  },
-  modeTabText: {
-    fontSize: typography.size.sm,
-    fontWeight: typography.weight.semibold,
-    color: colors.textMuted,
-  },
-  modeTabTextActive: {
-    color: colors.primary,
-    fontWeight: typography.weight.bold,
-  },
-  cameraContainer: {
-    flex: 1,
-    backgroundColor: '#000000',
-  },
-  scannerWrapper: {
-    flex: 1,
-    position: 'relative',
-  },
-  camera: {
-    flex: 1,
-  },
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  unfocusedTop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-  },
-  centerRow: {
-    flexDirection: 'row',
-    height: 250,
-  },
-  unfocusedSide: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-  },
-  scanTarget: {
-    width: 250,
-    height: 250,
-    backgroundColor: 'transparent',
-    position: 'relative',
-  },
-  corner: {
-    position: 'absolute',
-    width: 28,
-    height: 28,
-    borderColor: colors.surface,
-  },
-  cornerTL: {
-    top: 0,
-    left: 0,
-    borderTopWidth: 4,
-    borderLeftWidth: 4,
-    borderTopLeftRadius: 6,
-  },
-  cornerTR: {
-    top: 0,
-    right: 0,
-    borderTopWidth: 4,
-    borderRightWidth: 4,
-    borderTopRightRadius: 6,
-  },
-  cornerBL: {
-    bottom: 0,
-    left: 0,
-    borderBottomWidth: 4,
-    borderLeftWidth: 4,
-    borderBottomLeftRadius: 6,
-  },
-  cornerBR: {
-    bottom: 0,
-    right: 0,
-    borderBottomWidth: 4,
-    borderRightWidth: 4,
-    borderBottomRightRadius: 6,
-  },
-  unfocusedBottom: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    alignItems: 'center',
-    paddingTop: spacing.xl,
-  },
-  scanInstruction: {
-    color: '#FFFFFF',
-    fontSize: typography.size.xs + 1,
-    fontWeight: typography.weight.medium,
-    textAlign: 'center',
-  },
-  permissionBox: {
-    flex: 1,
-    backgroundColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl,
-    gap: spacing.sm,
-  },
-  permissionIconCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: colors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.xs,
-  },
-  permissionTitle: {
-    fontSize: typography.size.md + 1,
-    fontWeight: typography.weight.bold,
-    color: colors.textPrimary,
-  },
-  permissionText: {
-    fontSize: typography.size.xs + 1,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: spacing.md,
-  },
-  permissionBtn: {
-    width: 240,
-    marginBottom: spacing.sm,
-  },
-  fallbackManualLink: {
-    fontSize: typography.size.xs + 1,
-    color: colors.primary,
-    fontWeight: typography.weight.semibold,
   },
   manualContainer: {
     flex: 1,

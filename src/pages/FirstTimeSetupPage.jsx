@@ -19,19 +19,34 @@ import { spacing, borderRadius, typography, shadows } from '../constants/layout'
 import AppButton from '../components/common/AppButton';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { pickProfileImage } from '../services/storageService';
+import { pickProfileImage, captureProfileImage } from '../services/storageService';
 import { detectCurrentLocation, INDIAN_STATES as STATES } from '../services/locationService';
-import { FriendlyBee, BeehiveIllustration, HoneycombPattern } from '../components/illustrations';
+import { FriendlyBee, BeehiveIllustration, HoneycombPattern, HoneyBearIllustration } from '../components/illustrations';
 
 const ENTITY_CATEGORIES = [
-  { value: 'farmer', label: 'Individual Farmer', labelKn: 'ವೈಯಕ್ತಿಕ ಕೃಷಿಕ', labelHi: 'व्यक्तिगत किसान' },
-  { value: 'fpo_shg', label: 'FPO / SHG Member', labelKn: 'FPO / ಸಂಘದ ಸದಸ್ಯ', labelHi: 'एफपीओ / एसएचजी सदस्य' },
-  { value: 'enterprise', label: 'Commercial Beekeeper', labelKn: 'ವಾಣಿಜ್ಯ ಜೇನುಸಾಕಣೆದಾರ', labelHi: 'व्याವಸಾಯಿಕ ಮಧುಮಕ್ಖೀ ಪಾಲಕ' },
+  {
+    value: 'farmer',
+    label: 'Individual Farmer',
+    labelKn: 'ವೈಯಕ್ತಿಕ ಕೃಷಿಕ',
+    labelHi: 'व्यक्तिगत किसान',
+    sub: 'Independent beekeeper or family apiary',
+    icon: 'person-outline',
+  },
+  {
+    value: 'fpo_shg',
+    label: 'Organization',
+    labelKn: 'ಸಂಸ್ಥೆ / FPO / ಸಂಘ',
+    labelHi: 'संगठन / एफपीओ / उद्यम',
+    sub: 'FPO, SHG, cooperative, or enterprise',
+    icon: 'business-outline',
+  },
 ];
 
 export function FirstTimeSetupPage({ onComplete }) {
   const { currentUser, updateProfile } = useAuth();
   const { language, t } = useLanguage();
+
+  const [setupStep, setSetupStep] = useState(1); // 1: Individual/Org, 2: Name & Location, 3: Photo
 
   const [displayName, setDisplayName] = useState(currentUser?.name !== 'Beekeeper' ? currentUser?.name || '' : '');
   const [apiaryName, setApiaryName] = useState(currentUser?.apiaryName !== 'Cauvery Honey Farm' ? currentUser?.apiaryName || '' : '');
@@ -76,10 +91,10 @@ export function FirstTimeSetupPage({ onComplete }) {
     handleDetectLocation(true);
   }, [handleDetectLocation]);
 
-  const handlePickPhoto = async () => {
+  const handlePickPhoto = async (useCamera = false) => {
     setIsPickingPhoto(true);
     try {
-      const picked = await pickProfileImage();
+      const picked = useCamera ? await captureProfileImage() : await pickProfileImage();
       if (picked && picked.persistentUrl) {
         setPhotoUrl(picked.persistentUrl);
       }
@@ -90,15 +105,32 @@ export function FirstTimeSetupPage({ onComplete }) {
     }
   };
 
+  const handleContinueStep1 = () => {
+    if (entityType === 'fpo_shg' && !apiaryName.trim()) {
+      setErrorMsg('Please enter your organization name.');
+      return;
+    }
+    setErrorMsg('');
+    setSetupStep(2);
+  };
+
+  const handleContinueStep2 = () => {
+    if (!displayName.trim()) {
+      setErrorMsg(t('nameRequired', 'Please enter your name.'));
+      return;
+    }
+    setErrorMsg('');
+    setSetupStep(3);
+  };
+
   const handleSubmit = async () => {
     if (!displayName.trim()) {
-      setErrorMsg(t('nameRequired', 'Please enter your full name.'));
+      setErrorMsg(t('nameRequired', 'Please enter your name.'));
+      setSetupStep(2);
       return;
     }
-    if (!apiaryName.trim()) {
-      setErrorMsg(t('apiaryRequired', 'Please enter your apiary or farm name.'));
-      return;
-    }
+
+    const resolvedApiaryName = apiaryName.trim() || `${displayName.trim()}'s Apiary`;
 
     setErrorMsg('');
     setIsSubmitting(true);
@@ -106,7 +138,7 @@ export function FirstTimeSetupPage({ onComplete }) {
     try {
       await updateProfile({
         displayName: displayName.trim(),
-        apiaryName: apiaryName.trim(),
+        apiaryName: resolvedApiaryName,
         state: selectedState,
         district: district.trim(),
         entityType,
@@ -129,6 +161,11 @@ export function FirstTimeSetupPage({ onComplete }) {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      {setupStep === 1 && (
+        <View style={styles.bearBackdrop} pointerEvents="none">
+          <HoneyBearIllustration size={280} />
+        </View>
+      )}
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
@@ -146,12 +183,28 @@ export function FirstTimeSetupPage({ onComplete }) {
 
           <View style={styles.stepBadge}>
             <Ionicons name="sparkles" size={12} color={colors.primaryDark} />
-            <Text style={styles.stepBadgeText}>Welcome to HoneyChain • Step 1 of 1</Text>
+            <Text style={styles.stepBadgeText}>
+              {setupStep === 1
+                ? 'Account Type • Step 1 of 3'
+                : setupStep === 2
+                ? 'Name & Location • Step 2 of 3'
+                : 'Profile Photo • Step 3 of 3'}
+            </Text>
           </View>
 
-          <Text style={styles.title}>Register Your Apiary</Text>
+          <Text style={styles.title}>
+            {setupStep === 1
+              ? 'Individual or Organization'
+              : setupStep === 2
+              ? 'Your Name & Location'
+              : 'Add Beekeeper Photo'}
+          </Text>
           <Text style={styles.subtitle}>
-            Set up your apiary identity for IoT telemetry, honey traceability, and government scheme verification.
+            {setupStep === 1
+              ? 'Select whether you are an Individual Farmer or an Organization.'
+              : setupStep === 2
+              ? 'Tell us your name and where your apiary is located.'
+              : 'Capture or upload a photo for your beekeeper profile.'}
           </Text>
         </View>
 
@@ -165,185 +218,273 @@ export function FirstTimeSetupPage({ onComplete }) {
 
         {/* Main Form Card */}
         <View style={styles.formCard}>
-          {/* Beekeeper Profile Photo */}
-          <View style={styles.photoSection}>
-            <TouchableOpacity
-              onPress={handlePickPhoto}
-              style={styles.photoPickerBtn}
-              activeOpacity={0.8}
-              disabled={isPickingPhoto}
-            >
-              {photoUrl ? (
-                <Image source={{ uri: photoUrl }} style={styles.photoImage} />
-              ) : (
-                <View style={styles.photoPlaceholder}>
-                  <Ionicons name="camera" size={26} color={colors.primaryDark} />
+          {setupStep === 1 ? (
+            <>
+              {/* Step 1: Individual Farmer or Organization (+ Organization Name) */}
+              <View style={[styles.inputGroup, { marginTop: spacing.md }]}>
+                <Text style={[styles.label, { textAlign: 'center', marginBottom: spacing.sm }]}>
+                  Select Account Type
+                </Text>
+                <View style={styles.categoryContainer}>
+                  {ENTITY_CATEGORIES.map((cat) => {
+                    const isSelected = entityType === cat.value;
+                    const labelText =
+                      language === 'kn'
+                        ? cat.labelKn
+                        : language === 'hi'
+                        ? cat.labelHi
+                        : cat.label;
+                    return (
+                      <TouchableOpacity
+                        key={cat.value}
+                        activeOpacity={0.75}
+                        onPress={() => setEntityType(cat.value)}
+                        style={[
+                          styles.categoryOption,
+                          isSelected && styles.categoryOptionSelected,
+                        ]}
+                      >
+                        <Ionicons
+                          name={cat.icon}
+                          size={22}
+                          color={isSelected ? colors.primaryDark : colors.textSecondary}
+                        />
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={[
+                              styles.categoryText,
+                              isSelected && styles.categoryTextSelected,
+                            ]}
+                          >
+                            {labelText}
+                          </Text>
+                          <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>
+                            {cat.sub}
+                          </Text>
+                        </View>
+                        <Ionicons
+                          name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                          size={20}
+                          color={isSelected ? colors.primaryDark : colors.textMuted}
+                        />
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {entityType === 'fpo_shg' && (
+                <View style={styles.inputGroup}>
+                  <Text style={styles.label}>Organization Name</Text>
+                  <View style={styles.inputRow}>
+                    <Ionicons name="business-outline" size={18} color={colors.primaryDark} style={styles.inputIcon} />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Enter organization / FPO name"
+                      placeholderTextColor={colors.textMuted}
+                      value={apiaryName}
+                      onChangeText={setApiaryName}
+                      editable={!isSubmitting}
+                    />
+                  </View>
                 </View>
               )}
-              <View style={styles.photoBadge}>
-                <Ionicons name="add" size={14} color="#FFFDF7" />
+
+              <AppButton
+                title="Continue"
+                iconName="arrow-forward"
+                iconPosition="right"
+                variant="primary"
+                size="lg"
+                onPress={handleContinueStep1}
+                style={styles.submitBtn}
+              />
+            </>
+          ) : setupStep === 2 ? (
+            <>
+              {/* Step 2: Name & Location */}
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>{t('nameLabel', 'Beekeeper / Farmer Name')}</Text>
+                <View style={styles.inputRow}>
+                  <Ionicons name="person-outline" size={18} color={colors.primaryDark} style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder={t('namePlaceholder', 'Enter your name')}
+                    placeholderTextColor={colors.textMuted}
+                    value={displayName}
+                    onChangeText={setDisplayName}
+                    editable={!isSubmitting}
+                  />
+                </View>
               </View>
-            </TouchableOpacity>
-            <View style={styles.photoInfo}>
-              <Text style={styles.photoTitle}>Beekeeper Photo</Text>
-              <Text style={styles.photoSub}>
-                {photoUrl ? 'Tap to change photo' : 'Add photo for honey consumer verification cards'}
-              </Text>
-            </View>
-          </View>
 
-          {/* Full Name */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>{t('nameLabel')}</Text>
-            <View style={styles.inputRow}>
-              <Ionicons name="person-outline" size={18} color={colors.primaryDark} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder={t('namePlaceholder')}
-                placeholderTextColor={colors.textMuted}
-                value={displayName}
-                onChangeText={setDisplayName}
-                editable={!isSubmitting}
-              />
-            </View>
-          </View>
+              {entityType === 'farmer' && (
+                <View style={styles.inputGroup}>
+                  <Text style={styles.label}>{t('apiaryNameLabel', 'Apiary / Farm Name (Optional)')}</Text>
+                  <View style={styles.inputRow}>
+                    <Ionicons name="home-outline" size={18} color={colors.primaryDark} style={styles.inputIcon} />
+                    <TextInput
+                      style={styles.input}
+                      placeholder={t('apiaryNamePlaceholder', 'e.g. Cauvery Honey Farm')}
+                      placeholderTextColor={colors.textMuted}
+                      value={apiaryName}
+                      onChangeText={setApiaryName}
+                      editable={!isSubmitting}
+                    />
+                  </View>
+                </View>
+              )}
 
-          {/* Apiary / Farm Name */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>{t('apiaryNameLabel')}</Text>
-            <View style={styles.inputRow}>
-              <Ionicons name="home-outline" size={18} color={colors.primaryDark} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder={t('apiaryNamePlaceholder')}
-                placeholderTextColor={colors.textMuted}
-                value={apiaryName}
-                onChangeText={setApiaryName}
-                editable={!isSubmitting}
-              />
-            </View>
-          </View>
-
-          {/* State with Auto-Detect */}
-          <View style={styles.inputGroup}>
-            <View style={styles.labelRow}>
-              <Text style={styles.label}>{t('stateLabel')}</Text>
-              <TouchableOpacity
-                onPress={() => handleDetectLocation(false)}
-                style={styles.detectLocationBtn}
-                activeOpacity={0.7}
-                disabled={isDetectingLocation}
-              >
-                {isDetectingLocation ? (
-                  <ActivityIndicator size="small" color={colors.primaryDark} />
-                ) : (
-                  <>
-                    <Ionicons name="locate" size={13} color={colors.primaryDark} />
-                    <Text style={styles.detectLocationText}>
-                      {locationDetectedNotice ? `📍 ${locationDetectedNotice}` : 'GPS Auto-Detect'}
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={{ paddingRight: 10 }}>
-              {STATES.map((st) => {
-                const isSelected = selectedState === st;
-                return (
+              <View style={styles.inputGroup}>
+                <View style={styles.labelRow}>
+                  <Text style={styles.label}>{t('stateLabel', 'State')}</Text>
                   <TouchableOpacity
-                    key={st}
-                    activeOpacity={0.75}
-                    onPress={() => setSelectedState(st)}
-                    style={[
-                      styles.stateChip,
-                      isSelected && styles.stateChipActive,
-                    ]}
+                    onPress={() => handleDetectLocation(false)}
+                    style={styles.detectLocationBtn}
+                    activeOpacity={0.7}
+                    disabled={isDetectingLocation}
                   >
-                    <Text
-                      style={[
-                        styles.stateChipText,
-                        isSelected && styles.stateChipTextActive,
-                      ]}
-                    >
-                      {st}
-                    </Text>
-                    {isSelected && (
-                      <Ionicons name="checkmark-circle" size={12} color={colors.primaryDark} style={{ marginLeft: 3 }} />
+                    {isDetectingLocation ? (
+                      <ActivityIndicator size="small" color={colors.primaryDark} />
+                    ) : (
+                      <>
+                        <Ionicons name="locate" size={13} color={colors.primaryDark} />
+                        <Text style={styles.detectLocationText}>
+                          {locationDetectedNotice ? `📍 ${locationDetectedNotice}` : 'GPS Auto-Detect'}
+                        </Text>
+                      </>
                     )}
                   </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={{ paddingRight: 10 }}>
+                  {STATES.map((st) => {
+                    const isSelected = selectedState === st;
+                    return (
+                      <TouchableOpacity
+                        key={st}
+                        activeOpacity={0.75}
+                        onPress={() => setSelectedState(st)}
+                        style={[
+                          styles.stateChip,
+                          isSelected && styles.stateChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.stateChipText,
+                            isSelected && styles.stateChipTextActive,
+                          ]}
+                        >
+                          {st}
+                        </Text>
+                        {isSelected && (
+                          <Ionicons name="checkmark-circle" size={12} color={colors.primaryDark} style={{ marginLeft: 3 }} />
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
 
-          {/* District / Location */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>{t('districtLabel')}</Text>
-            <View style={styles.inputRow}>
-              <Ionicons name="location-outline" size={18} color={colors.primaryDark} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="e.g. Kodagu / Mysuru / Shimoga"
-                placeholderTextColor={colors.textMuted}
-                value={district}
-                onChangeText={setDistrict}
-                editable={!isSubmitting}
-              />
-            </View>
-          </View>
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>{t('districtLabel', 'District / Location')}</Text>
+                <View style={styles.inputRow}>
+                  <Ionicons name="location-outline" size={18} color={colors.primaryDark} style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. Kodagu / Mysuru / Shimoga"
+                    placeholderTextColor={colors.textMuted}
+                    value={district}
+                    onChangeText={setDistrict}
+                    editable={!isSubmitting}
+                  />
+                </View>
+              </View>
 
-          {/* Beekeeper Category */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>Beekeeper Category</Text>
-            <View style={styles.categoryContainer}>
-              {ENTITY_CATEGORIES.map((cat) => {
-                const isSelected = entityType === cat.value;
-                const labelText =
-                  language === 'kn'
-                    ? cat.labelKn
-                    : language === 'hi'
-                    ? cat.labelHi
-                    : cat.label;
-                return (
-                  <TouchableOpacity
-                    key={cat.value}
-                    activeOpacity={0.75}
-                    onPress={() => setEntityType(cat.value)}
-                    style={[
-                      styles.categoryOption,
-                      isSelected && styles.categoryOptionSelected,
-                    ]}
-                  >
-                    <Ionicons
-                      name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={18}
-                      color={isSelected ? colors.primaryDark : colors.textMuted}
-                    />
-                    <Text
-                      style={[
-                        styles.categoryText,
-                        isSelected && styles.categoryTextSelected,
-                      ]}
-                    >
-                      {labelText}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                <AppButton
+                  title="Back"
+                  iconName="arrow-back"
+                  variant="outline"
+                  size="lg"
+                  onPress={() => setSetupStep(1)}
+                  style={{ flex: 1 }}
+                />
+                <AppButton
+                  title="Continue"
+                  iconName="arrow-forward"
+                  iconPosition="right"
+                  variant="primary"
+                  size="lg"
+                  onPress={handleContinueStep2}
+                  style={{ flex: 2 }}
+                />
+              </View>
+            </>
+          ) : (
+            <>
+              {/* Step 3: Capture or Upload Photo */}
+              <View style={{ alignItems: 'center', paddingVertical: spacing.md, gap: spacing.md }}>
+                <View style={styles.photoPickerBtn}>
+                  {photoUrl ? (
+                    <Image source={{ uri: photoUrl }} style={styles.photoImage} />
+                  ) : (
+                    <View style={styles.photoPlaceholder}>
+                      <Ionicons name="person" size={34} color={colors.primaryDark} />
+                    </View>
+                  )}
+                </View>
+                <Text style={styles.photoTitle}>
+                  {photoUrl ? 'Photo Added' : 'Beekeeper / Farmer Photo'}
+                </Text>
+                <Text style={[styles.photoSub, { textAlign: 'center' }]}>
+                  Capture a photo with your camera or upload one from your gallery.
+                </Text>
 
-          {/* Submit Button */}
-          <AppButton
-            title="Complete Setup & Enter Apiary"
-            iconName="arrow-forward"
-            iconPosition="right"
-            variant="primary"
-            size="lg"
-            loading={isSubmitting}
-            onPress={handleSubmit}
-            style={styles.submitBtn}
-          />
+                <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
+                  <AppButton
+                    title="Take Photo"
+                    iconName="camera-outline"
+                    variant="outline"
+                    size="md"
+                    loading={isPickingPhoto}
+                    onPress={() => handlePickPhoto(true)}
+                    style={{ flex: 1 }}
+                  />
+                  <AppButton
+                    title="Upload Photo"
+                    iconName="images-outline"
+                    variant="outline"
+                    size="md"
+                    loading={isPickingPhoto}
+                    onPress={() => handlePickPhoto(false)}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+              </View>
+
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                <AppButton
+                  title="Back"
+                  iconName="arrow-back"
+                  variant="outline"
+                  size="lg"
+                  onPress={() => setSetupStep(2)}
+                  style={{ flex: 1 }}
+                />
+                <AppButton
+                  title="Enter Dashboard"
+                  iconName="arrow-forward"
+                  iconPosition="right"
+                  variant="primary"
+                  size="lg"
+                  loading={isSubmitting}
+                  onPress={handleSubmit}
+                  style={{ flex: 2 }}
+                />
+              </View>
+            </>
+          )}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -356,21 +497,25 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     paddingTop: Platform.OS === 'ios' ? spacing.xxl : spacing.xl,
     paddingBottom: spacing.xxxl,
   },
   heroCard: {
-    backgroundColor: colors.cardSurface,
-    borderRadius: borderRadius.xl,
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-    borderWidth: 1.5,
-    borderColor: colors.surfaceBorder,
+    backgroundColor: 'transparent',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
+    marginBottom: spacing.sm,
     alignItems: 'center',
     position: 'relative',
-    overflow: 'hidden',
-    ...shadows.card,
+  },
+  bearBackdrop: {
+    position: 'absolute',
+    bottom: 12,
+    right: -24,
+    opacity: 0.25,
   },
   patternOverlay: {
     position: 'absolute',
@@ -433,12 +578,9 @@ const styles = StyleSheet.create({
     color: colors.status.critical.text,
   },
   formCard: {
-    backgroundColor: colors.cardSurface,
+    backgroundColor: 'rgba(255, 254, 248, 0.86)',
     borderRadius: borderRadius.xl,
-    borderWidth: 1.5,
-    borderColor: colors.surfaceBorder,
-    padding: spacing.lg,
-    ...shadows.card,
+    padding: spacing.md,
   },
   photoSection: {
     flexDirection: 'row',
@@ -587,18 +729,14 @@ const styles = StyleSheet.create({
   categoryOption: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: spacing.sm + 2,
+    paddingVertical: spacing.md,
     paddingHorizontal: spacing.md,
-    borderRadius: borderRadius.md,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.background,
+    borderRadius: borderRadius.lg,
+    backgroundColor: colors.surface,
     gap: spacing.sm,
   },
   categoryOptionSelected: {
     backgroundColor: colors.surfaceSecondary,
-    borderColor: colors.primary,
-    borderWidth: 1.5,
   },
   categoryText: {
     fontSize: typography.size.sm,

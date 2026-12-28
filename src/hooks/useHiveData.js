@@ -23,6 +23,10 @@ import {
   addHiveReading as addHiveReadingDoc,
   getRecentHiveReadings,
 } from '../services/sensorService';
+import {
+  DEMO_GROWING_HIVE,
+  DEMO_HARVESTED_BATCH,
+} from '../data/demoShowcaseData';
 
 /**
  * useHiveData Hook
@@ -31,6 +35,7 @@ import {
  */
 export function useHiveData() {
   const { user } = useAuth();
+  const uid = user?.uid || null;
 
   const [hives, setHives] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -50,7 +55,7 @@ export function useHiveData() {
 
   // Fetch all user-owned data with instant local hydration + non-blocking background sync
   const loadUserData = useCallback(async () => {
-    if (!user?.uid) {
+    if (!uid) {
       setHives([]);
       setBatches([]);
       setActivities([]);
@@ -61,8 +66,8 @@ export function useHiveData() {
 
     // 1. Immediately hydrate from local storage (0ms - prevents app reload freezing!)
     const [localH, localB] = await Promise.all([
-      getLocalHives(user.uid),
-      getLocalBatches(user.uid),
+      getLocalHives(uid),
+      getLocalBatches(uid),
     ]);
     if (localH.length > 0 || localB.length > 0) {
       setHives(localH);
@@ -76,9 +81,9 @@ export function useHiveData() {
     // 2. Fetch fresh remote data in background with fast timeout
     try {
       const [hivesData, batchesData, activitiesData] = await Promise.all([
-        getUserHives(user.uid),
-        getUserBatches(user.uid),
-        getUserActivities(user.uid, 15),
+        getUserHives(uid),
+        getUserBatches(uid),
+        getUserActivities(uid, 15),
       ]);
 
       if (hivesData && hivesData.length > 0) setHives(hivesData);
@@ -89,14 +94,24 @@ export function useHiveData() {
     } finally {
       setLoading(false);
     }
-  }, [user?.uid]);
+  }, [uid]);
 
   // Load data whenever authenticated user changes & attach live Firestore onSnapshot listener
   useEffect(() => {
-    loadUserData();
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        loadUserData();
+      }
+    });
 
-    if (!user?.uid) return undefined;
-    const unsubscribe = subscribeToUserHives(user.uid, (liveHives) => {
+    if (!uid) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const unsubscribe = subscribeToUserHives(uid, (liveHives) => {
       if (Array.isArray(liveHives)) {
         setHives(liveHives);
         setLoading(false);
@@ -104,21 +119,38 @@ export function useHiveData() {
     });
 
     return () => {
+      cancelled = true;
       if (typeof unsubscribe === 'function') unsubscribe();
     };
-  }, [loadUserData, user?.uid]);
+  }, [loadUserData, uid]);
 
-  // Aggregated Apiary Statistics computed strictly from real Firestore data
+  // Include one demo growing hive & one demo harvested batch when signed in
+  const displayHives = useMemo(() => {
+    if (!uid) return hives;
+    return hives.some((h) => h.id === DEMO_GROWING_HIVE.id)
+      ? hives
+      : [...hives, DEMO_GROWING_HIVE];
+  }, [hives, uid]);
+
+  const displayBatches = useMemo(() => {
+    if (!uid) return batches;
+    return batches.some((b) => b.id === DEMO_HARVESTED_BATCH.id)
+      ? batches
+      : [...batches, DEMO_HARVESTED_BATCH];
+  }, [batches, uid]);
+
+  // Aggregated Apiary Statistics computed from real Firestore data + demo showcase
   const stats = useMemo(() => {
-    const total = hives.length;
-    const healthy = hives.filter((h) => h.status === 'healthy').length;
-    const attention = hives.filter((h) => h.status === 'attention').length;
-    const critical = hives.filter((h) => h.status === 'critical').length;
+    const total = displayHives.length;
+    const healthy = displayHives.filter((h) => h.status === 'healthy').length;
+    const attention = displayHives.filter((h) => h.status === 'attention').length;
+    const critical = displayHives.filter((h) => h.status === 'critical').length;
 
-    // Real sensor telemetry: calculate averages ONLY from valid measurements
-    const hivesWithTemp = hives.filter((h) => typeof h.temperature === 'number');
-    const hivesWithHumidity = hives.filter((h) => typeof h.humidity === 'number');
-    const hivesWithWeight = hives.filter(
+    // Real sensor telemetry: calculate averages ONLY from valid measurements on non-demo hives
+    const realSensorHives = displayHives.filter((h) => !h.isDemo);
+    const hivesWithTemp = realSensorHives.filter((h) => typeof h.temperature === 'number');
+    const hivesWithHumidity = realSensorHives.filter((h) => typeof h.humidity === 'number');
+    const hivesWithWeight = realSensorHives.filter(
       (h) => (typeof h.weight === 'number' && h.weight > 0) || (typeof h.latestWeight === 'number' && h.latestWeight > 0)
     );
 
@@ -137,7 +169,7 @@ export function useHiveData() {
         ).toFixed(1)
       : null;
 
-    const totalQuantityKg = batches
+    const totalQuantityKg = displayBatches
       .reduce((acc, b) => acc + (Number(b.quantity) || 0), 0)
       .toFixed(1);
 
@@ -150,15 +182,15 @@ export function useHiveData() {
       avgHumidity: avgHumidity,
       avgWeight: avgWeight,
       totalHarvestedKg: totalQuantityKg,
-      activeBatchesCount: batches.length,
+      activeBatchesCount: displayBatches.length,
       hasSensorReadings: hivesWithTemp.length > 0 || hivesWithHumidity.length > 0 || hivesWithWeight.length > 0,
       hasWeightReadings: hivesWithWeight.length > 0,
     };
-  }, [hives, batches]);
+  }, [displayHives, displayBatches]);
 
   // Filtered Hives List
   const filteredHives = useMemo(() => {
-    return hives.filter((hive) => {
+    return displayHives.filter((hive) => {
       const q = hiveSearchQuery.toLowerCase();
       const matchesSearch =
         (hive.id || '').toLowerCase().includes(q) ||
@@ -171,11 +203,11 @@ export function useHiveData() {
 
       return matchesSearch && matchesStatus;
     });
-  }, [hives, hiveSearchQuery, hiveStatusFilter]);
+  }, [displayHives, hiveSearchQuery, hiveStatusFilter]);
 
   // Filtered Batches List
   const filteredBatches = useMemo(() => {
-    return batches.filter((batch) => {
+    return displayBatches.filter((batch) => {
       const q = batchSearchQuery.toLowerCase();
       return (
         (batch.id || '').toLowerCase().includes(q) ||
@@ -316,8 +348,8 @@ export function useHiveData() {
 
   return {
     // Datasets
-    hives,
-    batches,
+    hives: displayHives,
+    batches: displayBatches,
     activities,
     stats,
     loading,

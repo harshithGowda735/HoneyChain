@@ -641,17 +641,25 @@ async function main() {
     assert.strictEqual(db._getCommittedBatches().length, 2);
   });
 
-  await testScenario('Firmware config & sketch define TELEMETRY_INTERVAL_MS = 30000 and millis() loop', () => {
+  await testScenario('Firmware config & sketch define 30s millis() loop, GPIO 4/18/19, and verified TLS CA', () => {
     const fs = require('fs');
     const configPath = path.resolve(__dirname, '..', '..', 'firmware', 'esp32_telemetry', 'config.example.h');
     const inoPath = path.resolve(__dirname, '..', '..', 'firmware', 'esp32_telemetry', 'esp32_telemetry.ino');
+    const certsPath = path.resolve(__dirname, '..', '..', 'firmware', 'esp32_telemetry', 'certs.h');
     const cfgSrc = fs.readFileSync(configPath, 'utf-8');
     const inoSrc = fs.readFileSync(inoPath, 'utf-8');
+    const certsSrc = fs.readFileSync(certsPath, 'utf-8');
 
     assert(/#define\s+TELEMETRY_INTERVAL_MS\s+30000UL/.test(cfgSrc));
+    assert(/#define\s+PIN_DS18B20_DATA\s+4/.test(cfgSrc));
+    assert(/#define\s+PIN_HX711_DOUT\s+18/.test(cfgSrc));
+    assert(/#define\s+PIN_HX711_SCK\s+19/.test(cfgSrc));
     assert(/millis\(\)/.test(inoSrc));
     assert(/TELEMETRY_INTERVAL_MS/.test(inoSrc));
+    assert(/setCACert\(HONEYCHAIN_ROOT_CA\)/.test(inoSrc));
+    assert(!/setInsecure\s*\(/.test(inoSrc));
     assert(!/delay\(REPORT_INTERVAL_MS\)/.test(inoSrc));
+    assert(/BEGIN CERTIFICATE/.test(certsSrc));
   });
 
   // 7. Wokwi Temperature-Only Telemetry & Test Device Credentials

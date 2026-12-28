@@ -28,8 +28,8 @@ export function AuthPage({ onOpenPublicScanner }) {
     t,
   } = useLanguage();
 
-  // Internal flow state: 'language' | 'phone' | 'otp'
-  const [step, setStep] = useState(hasSelectedInitialLanguage ? 'phone' : 'language');
+  // Internal flow state: starts directly with 'phone' -> 'otp'
+  const [step, setStep] = useState('phone');
   const [selectedLang, setSelectedLang] = useState(language || 'en');
 
   // Input states
@@ -49,17 +49,10 @@ export function AuthPage({ onOpenPublicScanner }) {
 
   // Sync if language was selected elsewhere
   useEffect(() => {
-    if (hasSelectedInitialLanguage && step === 'language') {
-      let active = true;
-      Promise.resolve().then(() => {
-        if (active) setStep('phone');
-      });
-      return () => {
-        active = false;
-      };
+    if (!hasSelectedInitialLanguage) {
+      completeInitialLanguageSelection(selectedLang || 'en');
     }
-    return undefined;
-  }, [hasSelectedInitialLanguage, step]);
+  }, [hasSelectedInitialLanguage, completeInitialLanguageSelection, selectedLang]);
 
   // Resend countdown timer
   useEffect(() => {

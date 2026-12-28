@@ -416,6 +416,7 @@ export function BatchesPage({
       <RecordHarvestModal
         visible={addModalVisible}
         hives={hives}
+        batches={batches}
         onClose={() => setAddModalVisible(false)}
         onSubmitHarvest={onAddBatch}
         onViewQrForBatch={(b) => {

@@ -77,7 +77,6 @@ export function AuthProvider({ children }) {
             const profile = await createUserProfile(firebaseUser.uid, {
               phoneNumber: firebaseUser.phoneNumber || '',
               displayName: firebaseUser.displayName || '',
-              isProfileComplete: true,
             });
             setUserProfile(profile);
           } catch (profileErr) {
@@ -139,7 +138,6 @@ export function AuthProvider({ children }) {
           apiaryName: extraData.apiaryName || config.defaultApiaryName,
           preferredLanguage: extraData.preferredLanguage || 'en',
           role: 'beekeeper',
-          isProfileComplete: true, // Direct entry to Home page
         });
         setUserProfile(profile);
       } catch (e) {

@@ -43,6 +43,36 @@ export async function pickProfileImage() {
   };
 }
 
+export async function captureProfileImage() {
+  const { status } = await ImagePicker.requestCameraPermissionsAsync();
+  if (status !== 'granted') {
+    throw new Error('Camera permission is required to capture your profile photo.');
+  }
+
+  const result = await ImagePicker.launchCameraAsync({
+    mediaTypes: ['images'],
+    allowsEditing: true,
+    aspect: [1, 1],
+    quality: 0.5,
+    base64: true,
+  });
+
+  if (result.canceled || !result.assets || result.assets.length === 0) {
+    return null;
+  }
+
+  const asset = result.assets[0];
+  const dataUri = `data:image/jpeg;base64,${asset.base64}`;
+
+  return {
+    uri: asset.uri,
+    persistentUrl: dataUri,
+    width: asset.width,
+    height: asset.height,
+  };
+}
+
 export default {
   pickProfileImage,
+  captureProfileImage,
 };

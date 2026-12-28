@@ -24,6 +24,7 @@ export function AppNavigator() {
   const { user, userProfile, loading: authLoading } = useAuth();
   const [activeTab, setActiveTab] = useState('home');
   const [publicVerifyCode, setPublicVerifyCode] = useState(null);
+  const [verifiedBatchCodes, setVerifiedBatchCodes] = useState({});
   const [publicScannerVisible, setPublicScannerVisible] = useState(false);
 
   // Harvest modal from Home screen
@@ -93,8 +94,22 @@ export function AppNavigator() {
       <PublicVerificationModal
         visible={Boolean(publicVerifyCode)}
         batchCode={publicVerifyCode}
+        fallbackBatch={
+          hiveData.batches.find(
+            (b) =>
+              String(b.batchCode || b.id || '').trim().toUpperCase() ===
+              String(publicVerifyCode || '').trim().toUpperCase()
+          ) || null
+        }
         onClose={() => setPublicVerifyCode(null)}
         onScanAnother={() => setPublicScannerVisible(true)}
+        onVerified={(code) =>
+          setVerifiedBatchCodes((prev) => {
+            const key = String(code || '').trim().toUpperCase();
+            if (!key || prev[key]) return prev;
+            return { ...prev, [key]: true };
+          })
+        }
       />
     </>
   );
@@ -160,6 +175,7 @@ export function AppNavigator() {
             onAddReading={hiveData.addReading}
             onOpenScanner={() => setPublicScannerVisible(true)}
             onOpenPublicVerify={(code) => setPublicVerifyCode(code)}
+            verifiedBatchCodes={verifiedBatchCodes}
           />
         );
       case 'schemes':
@@ -201,6 +217,7 @@ export function AppNavigator() {
       <RecordHarvestModal
         visible={recordHarvestVisible}
         hives={hiveData.hives}
+        batches={hiveData.batches}
         onClose={() => setRecordHarvestVisible(false)}
         onSubmitHarvest={hiveData.addBatch}
         onOpenAddHive={() => {

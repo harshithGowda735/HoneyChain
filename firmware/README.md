@@ -68,8 +68,8 @@ In Arduino IDE, open `Tools -> Manage Libraries...` (or `Ctrl+Shift+I` / `Cmd+Sh
 | **DS18B20 (Temp)** | Yellow / White (DATA) | **GPIO 4** | **Requires 4.7kΩ pull-up resistor** between DATA and 3.3V |
 | | Red (VCC) | **3.3V** | Operating voltage: 3.0V – 5.5V |
 | | Black (GND) | **GND** | Ground |
-| **HX711 (Scale)** | DT / DOUT (Data) | **GPIO 21** | Digital serial data output |
-| | SCK (Clock) | **GPIO 22** | Digital serial clock input |
+| **HX711 (Scale)** | DT / DOUT (Data) | **GPIO 18** | Digital serial data output |
+| | SCK (Clock) | **GPIO 19** | Digital serial clock input |
 | | VCC | **3.3V** | Power from 3.3V to ensure 3.3V logic levels |
 | | GND | **GND** | Ground |
 
@@ -140,7 +140,7 @@ In Arduino IDE, open `Tools -> Manage Libraries...` (or `Ctrl+Shift+I` / `Cmd+Sh
 
 - [ ] **Physical Hardware Setup**:
   - [ ] Connect DS18B20 with 4.7kΩ pull-up resistor between GPIO 4 and 3.3V.
-  - [ ] Connect HX711 DOUT to GPIO 21 and SCK to GPIO 22.
+  - [ ] Connect HX711 DOUT to GPIO 18 and SCK to GPIO 19.
   - [ ] Connect load cell 4-wire bridge to HX711 (E+, E-, A+, A-).
 - [ ] **Firmware Flash**:
   - [ ] Open `esp32_telemetry.ino` in Arduino IDE.

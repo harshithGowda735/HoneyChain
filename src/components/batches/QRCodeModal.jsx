@@ -15,7 +15,7 @@ import colors from '../../constants/colors';
 import { spacing, borderRadius, typography, shadows } from '../../constants/layout';
 import AppButton from '../common/AppButton';
 import { formatDate } from '../../utils/formatDate';
-import { syncPublicBatchRecord } from '../../services/batchService';
+import { syncPublicBatchRecord, getPublicVerificationUrl } from '../../services/batchService';
 
 export function QRCodeModal({
   visible,
@@ -36,7 +36,7 @@ export function QRCodeModal({
   if (!batch) return null;
 
   const batchCode = batch.batchCode || batch.id;
-  const verificationUrl = batch.verificationUrl || `https://honeychain.app/verify/${batchCode}`;
+  const verificationUrl = getPublicVerificationUrl(batchCode);
 
   const handleShare = async () => {
     try {

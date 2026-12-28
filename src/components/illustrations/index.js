@@ -6,3 +6,4 @@ export { HoneyDropIllustration } from './HoneyDropIllustration';
 export { BotanicalAccent } from './BotanicalAccent';
 export { EmptyApiaryIllustration } from './EmptyApiaryIllustration';
 export { EmptyNotificationIllustration } from './EmptyNotificationIllustration';
+export { HoneyBearIllustration } from './HoneyBearIllustration';
