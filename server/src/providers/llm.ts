@@ -39,7 +39,7 @@ export class GeminiLLMProvider implements ILLMProvider {
 
     const generationConfig: Record<string, any> = {
       temperature: 0.25,
-      maxOutputTokens: 220,
+      maxOutputTokens: 170,
     };
     if (config.geminiModel.includes('2.5')) {
       // Disable Gemini 2.5 thinking tokens so voice responses return in ~1s instead of 7-12s

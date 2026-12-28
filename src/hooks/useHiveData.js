@@ -24,7 +24,6 @@ import {
   getRecentHiveReadings,
 } from '../services/sensorService';
 import {
-  DEMO_GROWING_HIVE,
   DEMO_HARVESTED_BATCH,
 } from '../data/demoShowcaseData';
 
@@ -124,13 +123,8 @@ export function useHiveData() {
     };
   }, [loadUserData, uid]);
 
-  // Include one demo growing hive & one demo harvested batch when signed in
-  const displayHives = useMemo(() => {
-    if (!uid) return hives;
-    return hives.some((h) => h.id === DEMO_GROWING_HIVE.id)
-      ? hives
-      : [...hives, DEMO_GROWING_HIVE];
-  }, [hives, uid]);
+  // Keep Colonies strictly to real hives; include demo harvested batch in Harvests
+  const displayHives = hives;
 
   const displayBatches = useMemo(() => {
     if (!uid) return batches;

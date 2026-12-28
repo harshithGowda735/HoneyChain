@@ -725,9 +725,10 @@ async function main() {
       config.esp32TestDeviceIds = ['HC-WOKWI-TEST-01'];
       validateStartupConfig();
 
-      // 5. GROQ_API_KEY and GEMINI_API_KEY remain required in test-only mode
+      // 5. Primary STT key (SARVAM_API_KEY / GROQ_API_KEY) and GEMINI_API_KEY remain required in test-only mode
       config.groqApiKey = '';
-      assert.throws(() => validateStartupConfig(), /GROQ_API_KEY/);
+      config.sarvamApiKey = '';
+      assert.throws(() => validateStartupConfig(), /SARVAM_API_KEY|GROQ_API_KEY/);
       config.groqApiKey = 'test_groq_key';
       config.geminiApiKey = '';
       assert.throws(() => validateStartupConfig(), /GEMINI_API_KEY/);

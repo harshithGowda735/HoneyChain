@@ -1,4 +1,4 @@
-export type SupportedLanguage = 'kn-IN' | 'hi-IN' | 'en-IN' | 'kn' | 'hi' | 'en';
+export type SupportedLanguage = 'kn-IN' | 'hi-IN' | 'en-IN' | 'kn' | 'hi' | 'en' | 'auto' | 'unknown';
 
 export interface STTResult {
   text: string;

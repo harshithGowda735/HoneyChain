@@ -31,6 +31,11 @@ const resolvedPaths = resolveKnowledgePath();
 
 export const config = {
   port: parseInt(process.env.PORT || '3001', 10),
+  sttProvider: (process.env.STT_PROVIDER || 'sarvam').trim().toLowerCase(),
+  ttsProvider: (process.env.TTS_PROVIDER || 'edge').trim().toLowerCase(),
+  sarvamApiKey: process.env.SARVAM_API_KEY || '',
+  sarvamSttModel: process.env.SARVAM_STT_MODEL || 'saaras:v4',
+  sarvamSttTimeoutMs: parseInt(process.env.SARVAM_STT_TIMEOUT_MS || '15000', 10),
   groqApiKey: process.env.GROQ_API_KEY || '',
   geminiApiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
@@ -70,7 +75,15 @@ export const config = {
 
 export function validateStartupConfig(): void {
   const missingKeys: string[] = [];
-  if (!config.groqApiKey) missingKeys.push('GROQ_API_KEY');
+  if (config.sttProvider === 'sarvam') {
+    if (!config.sarvamApiKey && !config.groqApiKey) {
+      missingKeys.push('SARVAM_API_KEY');
+    } else if (!config.sarvamApiKey && config.groqApiKey) {
+      console.warn('[WARNING] SARVAM_API_KEY is not set; using Whisper (GROQ_API_KEY) fallback until SARVAM_API_KEY is configured.');
+    }
+  } else if (config.sttProvider === 'whisper' || config.sttProvider === 'groq') {
+    if (!config.groqApiKey) missingKeys.push('GROQ_API_KEY');
+  }
   if (!config.geminiApiKey) missingKeys.push('GEMINI_API_KEY');
   if (config.isProduction && !config.allowMock) {
     const hasProdKey = Boolean(config.esp32ApiKey);
@@ -93,14 +106,15 @@ export function validateStartupConfig(): void {
   console.log('======================================================');
   console.log(`Environment:          ${config.isProduction ? 'production' : process.env.NODE_ENV || 'development'}`);
   console.log(`Port:                 ${config.port}`);
-  console.log(`Groq STT Key:         ${config.groqApiKey ? 'configured (whisper-large-v3)' : 'MISSING'}`);
+  console.log(`STT Provider:         ${config.sttProvider}`);
+  console.log(`Sarvam STT Key:       ${config.sarvamApiKey ? 'configured (' + config.sarvamSttModel + ')' : 'MISSING'}`);
+  console.log(`Groq STT Key:         ${config.groqApiKey ? 'configured (whisper-large-v3)' : 'not set'}`);
   console.log(`Gemini LLM Key:       ${config.geminiApiKey ? 'configured (' + config.geminiModel + ')' : 'MISSING'}`);
   console.log(`ESP32 Telemetry Key:  ${config.esp32ApiKey ? 'configured' : 'MISSING'}`);
   console.log(
-    `ESP32 Test Key:       ${
-      config.esp32TestApiKey
-        ? `configured (${config.esp32TestDeviceIds.length} test device ID(s))`
-        : 'not set'
+    `ESP32 Test Key:       ${config.esp32TestApiKey
+      ? `configured (${config.esp32TestDeviceIds.length} test device ID(s))`
+      : 'not set'
     }`
   );
   console.log(`Firebase Admin Creds: ${config.serviceAccountJson ? 'configured (JSON env)' : config.serviceAccountPath ? 'configured (file path)' : 'MISSING'}`);

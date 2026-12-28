@@ -13,6 +13,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   Linking,
+  Animated,
+  Easing,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../constants/colors';
@@ -125,6 +127,40 @@ export function TalkToHoneyChain({ visible, onClose }) {
   const greetingReqIdRef = useRef(0);
   const turnReqIdRef = useRef(0);
 
+  // Kinetic Voice Orb Pulse Animation
+  const [orbPulseAnim] = useState(() => new Animated.Value(0));
+
+  const isVoiceActive =
+    isPlayingGreeting ||
+    assistantState === 'recording' ||
+    assistantState === 'speaking' ||
+    assistantState === 'transcribing' ||
+    assistantState === 'thinking';
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    const duration =
+      assistantState === 'recording' ? 750 : isVoiceActive ? 1050 : 2200;
+    const pulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(orbPulseAnim, {
+          toValue: 1,
+          duration,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(orbPulseAnim, {
+          toValue: 0,
+          duration,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    pulseLoop.start();
+    return () => pulseLoop.stop();
+  }, [visible, assistantState, isVoiceActive, orbPulseAnim]);
+
   const cleanupAudio = useCallback(async () => {
     greetingReqIdRef.current += 1;
     turnReqIdRef.current += 1;
@@ -152,15 +188,23 @@ export function TalkToHoneyChain({ visible, onClose }) {
   }, [cleanupAudio]);
 
   /**
-   * Speaks the personalized greeting aloud via Edge TTS or on-device fallback
+   * Speaks the personalized greeting immediately when the mic screen opens
    */
   const playGreetingAudio = useCallback(async (greeting, lang) => {
     if (!greeting) return;
     const reqId = ++greetingReqIdRef.current;
     setIsPlayingGreeting(true);
 
+    // 1. Instant on-device speech (zero network delay when opening mic)
+    const spoke = speakSafe(greeting, {
+      language: lang,
+      onDone: () => setIsPlayingGreeting(false),
+      onError: () => setIsPlayingGreeting(false),
+    });
+    if (spoke) return;
+
+    // 2. Fallback to backend TTS if on-device speech is unavailable
     try {
-      // 1. Try fetching high-quality neural Edge TTS audio from backend
       const ttsRes = await synthesizeSpeech(greeting, lang);
       if (reqId !== greetingReqIdRef.current) return;
       if (ttsRes && ttsRes.audioBase64) {
@@ -174,17 +218,12 @@ export function TalkToHoneyChain({ visible, onClose }) {
       }
     } catch (_) {}
 
-    if (reqId !== greetingReqIdRef.current) return;
-    // 2. Fallback to on-device speech
-    const spoke = speakSafe(greeting, {
-      language: lang,
-      onDone: () => setIsPlayingGreeting(false),
-      onError: () => setIsPlayingGreeting(false),
-    });
-    if (!spoke) setIsPlayingGreeting(false);
+    if (reqId === greetingReqIdRef.current) {
+      setIsPlayingGreeting(false);
+    }
   }, []);
 
-  // When modal becomes visible: set greeting, play greeting voice once, and verify server
+  // When modal becomes visible: set greeting, speak immediately, and verify server
   useEffect(() => {
     if (visible) {
       const initialGreeting = getTimeBasedGreeting(beekeeperName, selectedLanguage);
@@ -193,10 +232,10 @@ export function TalkToHoneyChain({ visible, onClose }) {
       setAnswer('');
       setErrorMessage('');
 
-      // Play greeting speech after brief delay so modal animation finishes
+      // Speak greeting immediately on open
       const timer = setTimeout(() => {
         playGreetingAudio(initialGreeting, selectedLanguage);
-      }, 350);
+      }, 50);
 
       // Verify backend reachability
       checkBackendHealth(2500).then((res) => {
@@ -554,105 +593,6 @@ export function TalkToHoneyChain({ visible, onClose }) {
 
         {/* Conversation Area */}
         <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          {/* Status & Live State Banner */}
-          <View style={styles.statusCard}>
-            {isPlayingGreeting && (
-              <View style={styles.statusRow}>
-                <View style={styles.statusIconWrap}>
-                  <Ionicons name="volume-high" size={20} color={colors.primaryDark} />
-                </View>
-                <Text style={[styles.statusText, { color: colors.primaryDark, fontWeight: '700', flex: 1 }]}>
-                  {selectedLanguage.startsWith('kn')
-                    ? 'ಶುಭಾಶಯ ನುಡಿಯುತ್ತಿದೆ...'
-                    : selectedLanguage.startsWith('hi')
-                    ? 'स्वागत संदेश बोल रहा है...'
-                    : 'Speaking greeting...'}
-                </Text>
-                <TouchableOpacity onPress={stopPlayback} style={styles.stopButton} activeOpacity={0.7}>
-                  <Text style={styles.stopButtonText}>Stop</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {!isPlayingGreeting && assistantState === 'idle' && (
-              <View style={styles.statusRow}>
-                <View style={styles.statusIconWrap}>
-                  <Ionicons name="mic-circle" size={22} color={colors.primaryDark} />
-                </View>
-                <Text style={styles.statusText}>
-                  {canRecord
-                    ? 'Hold the microphone to speak, or tap a suggestion below'
-                    : 'Type below to ask HoneyChain AI about your apiary'}
-                </Text>
-              </View>
-            )}
-
-            {assistantState === 'recording' && (
-              <View style={styles.statusRow}>
-                <View style={styles.pulseDot} />
-                <Text style={[styles.statusText, { color: colors.deepHoney, fontWeight: '700' }]}>
-                  Listening ({recordSeconds}s)... Release when finished speaking
-                </Text>
-              </View>
-            )}
-
-            {assistantState === 'transcribing' && (
-              <View style={styles.statusRow}>
-                <ActivityIndicator size="small" color={colors.primaryDark} />
-                <Text style={styles.statusText}>Transcribing speech with Whisper...</Text>
-              </View>
-            )}
-
-            {assistantState === 'thinking' && (
-              <View style={styles.statusRow}>
-                <ActivityIndicator size="small" color={colors.primaryDark} />
-                <Text style={styles.statusText}>Consulting apiary knowledge & generating voice answer...</Text>
-              </View>
-            )}
-
-            {assistantState === 'speaking' && (
-              <View style={styles.statusRow}>
-                <View style={[styles.statusIconWrap, { backgroundColor: '#EBF4E5' }]}>
-                  <Ionicons name="volume-high" size={20} color={colors.sage} />
-                </View>
-                <Text style={[styles.statusText, { color: colors.sage, fontWeight: '700', flex: 1 }]}>
-                  Speaking answer...
-                </Text>
-                <TouchableOpacity onPress={stopPlayback} style={styles.stopButton} activeOpacity={0.7}>
-                  <Text style={styles.stopButtonText}>Stop Audio</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {assistantState === 'error' && (
-              <View style={styles.statusRow}>
-                <Ionicons name="alert-circle" size={22} color={colors.status.critical.text} />
-                <Text style={[styles.statusText, { color: colors.status.critical.text, flex: 1 }]}>
-                  {errorMessage || 'An error occurred.'}
-                </Text>
-                {Boolean(lastFailedAudioUri) && (
-                  <TouchableOpacity
-                    onPress={() => submitAudioTurn(lastFailedAudioUri)}
-                    style={styles.stopButton}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.stopButtonText}>Retry</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            )}
-          </View>
-
-          {/* Greeting Card */}
-          {Boolean(greetingText) && (
-            <View style={styles.greetingBubble}>
-              <View style={styles.bubbleHeaderRow}>
-                <FriendlyBee size={20} />
-                <Text style={styles.assistantBubbleTitle}>HoneyChain Assistant</Text>
-              </View>
-              <Text style={styles.greetingText}>{greetingText}</Text>
-            </View>
-          )}
 
           {/* Quick Suggestions Chips (Visible when not actively conversing) */}
           {!transcript && !answer && assistantState === 'idle' && (
@@ -791,35 +731,66 @@ export function TalkToHoneyChain({ visible, onClose }) {
             )}
           </View>
 
-          {/* Push-to-Talk Microphone Button */}
+          {/* Push-to-Talk Microphone Button with Animated Halo */}
           {canRecord && (
             <View style={styles.micWrap}>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPressIn={handlePressIn}
-                onPressOut={handlePressOut}
-                disabled={assistantState === 'thinking' || assistantState === 'transcribing'}
-                style={[
-                  styles.micButton,
-                  assistantState === 'recording' && styles.micButtonRecording,
-                  (assistantState === 'thinking' || assistantState === 'transcribing') && styles.micButtonDisabled,
-                ]}
-              >
-                <Ionicons
-                  name={assistantState === 'recording' ? 'radio' : 'mic'}
-                  size={32}
-                  color={assistantState === 'recording' ? '#FFFDF7' : '#493D32'}
+              <View style={styles.orbCluster}>
+                <Animated.View
+                  style={[
+                    styles.orbOuterRing,
+                    {
+                      borderColor:
+                        assistantState === 'recording'
+                          ? colors.deepHoney
+                          : assistantState === 'speaking' || isPlayingGreeting
+                          ? colors.sage
+                          : colors.primary,
+                      transform: [
+                        {
+                          scale: orbPulseAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [1, assistantState === 'recording' ? 1.3 : 1.16],
+                          }),
+                        },
+                      ],
+                      opacity: orbPulseAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0.55, 0.14],
+                      }),
+                    },
+                  ]}
                 />
-              </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPressIn={handlePressIn}
+                  onPressOut={handlePressOut}
+                  disabled={assistantState === 'thinking' || assistantState === 'transcribing'}
+                  style={[
+                    styles.micButton,
+                    assistantState === 'recording' && styles.micButtonRecording,
+                    (assistantState === 'thinking' || assistantState === 'transcribing') && styles.micButtonDisabled,
+                  ]}
+                >
+                  {assistantState === 'transcribing' || assistantState === 'thinking' ? (
+                    <ActivityIndicator size="small" color="#493D32" />
+                  ) : (
+                    <Ionicons
+                      name={assistantState === 'recording' ? 'radio' : 'mic'}
+                      size={32}
+                      color={assistantState === 'recording' ? '#FFFDF7' : '#493D32'}
+                    />
+                  )}
+                </TouchableOpacity>
+              </View>
               <Text style={styles.micHint}>
                 {assistantState === 'recording'
-                  ? 'Release to Send'
+                  ? `Listening (${recordSeconds}s) — Release to Send`
                   : assistantState === 'transcribing'
-                  ? 'Transcribing audio...'
+                  ? 'Transcribing...'
                   : assistantState === 'thinking'
-                  ? 'Analyzing...'
+                  ? 'Thinking...'
                   : assistantState === 'speaking'
-                  ? 'Tap to Interrupt'
+                  ? 'Tap Mic to Interrupt'
                   : 'Hold to Speak'}
               </Text>
             </View>
@@ -1222,6 +1193,75 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: typography.weight.bold,
     color: colors.textSecondary,
+  },
+  voiceStageCard: {
+    backgroundColor: colors.cardSurface,
+    borderRadius: borderRadius.xl,
+    paddingVertical: 18,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.softAmber,
+    gap: 10,
+    ...shadows.card,
+  },
+  voiceStageRecording: {
+    borderColor: colors.deepHoney,
+    backgroundColor: '#FFF7EA',
+  },
+  voiceStageSpeaking: {
+    borderColor: colors.sage,
+    backgroundColor: '#F3FAF5',
+  },
+  orbCluster: {
+    width: 80,
+    height: 80,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orbOuterRing: {
+    position: 'absolute',
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 2.5,
+  },
+  orbCore: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: colors.primaryDark,
+    ...shadows.md,
+  },
+  orbCoreRecording: {
+    backgroundColor: colors.deepHoney,
+    borderColor: colors.primary,
+  },
+  orbCoreSpeaking: {
+    backgroundColor: colors.sage,
+    borderColor: colors.sageDark || colors.sage,
+  },
+  eqRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 26,
+    gap: 5,
+  },
+  eqBar: {
+    width: 4,
+    height: 24,
+    borderRadius: 2,
+  },
+  stageHeadline: {
+    fontSize: 13,
+    fontWeight: typography.weight.bold,
+    color: colors.textPrimary,
+    textAlign: 'center',
   },
 });
 

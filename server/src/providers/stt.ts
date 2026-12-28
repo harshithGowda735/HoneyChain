@@ -2,6 +2,9 @@ import { Groq, toFile } from 'groq-sdk';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { config } from '../config';
 import { STTResult, SupportedLanguage } from '../types';
+import { SarvamSTTProvider, UnsupportedAudioFormatError } from './sarvamStt';
+
+export { SarvamSTTProvider, UnsupportedAudioFormatError } from './sarvamStt';
 
 export interface ISTTProvider {
   name: string;
@@ -216,22 +219,59 @@ export class LocalFallbackSTTProvider implements ISTTProvider {
 }
 
 /**
- * Resilient Factory with Automatic Failover:
- * 1. Primary: Groq Whisper (if configured)
- * 2. Fallback: Gemini Multimodal STT (if configured)
- * 3. Mock fallback: Local STT (only if ALLOW_MOCK=true)
+ * Resilient Factory with Configuration-Based Provider Switching:
+ * - When STT_PROVIDER=sarvam (default):
+ *   1. Primary: Sarvam AI Saaras v4 (if SARVAM_API_KEY configured)
+ *   2. Optional Fallback: Groq Whisper (if GROQ_API_KEY configured)
+ *   3. Fallback: Gemini Multimodal STT (if GEMINI_API_KEY configured)
+ *   4. Mock fallback: Local STT (only if ALLOW_MOCK=true)
+ * - When STT_PROVIDER=whisper|groq:
+ *   1. Primary: Groq Whisper -> Sarvam -> Gemini -> Mock
  */
 export class ResilientSTTProvider implements ISTTProvider {
   name = 'Resilient-STT';
 
+  private sarvamProvider: SarvamSTTProvider | null = null;
   private groqProvider: GroqSTTProvider | null = null;
   private geminiProvider: GeminiSTTProvider | null = null;
   private mockProvider: LocalFallbackSTTProvider | null = null;
 
   constructor() {
+    if (config.sarvamApiKey) this.sarvamProvider = new SarvamSTTProvider();
     if (config.groqApiKey) this.groqProvider = new GroqSTTProvider();
     if (config.geminiApiKey) this.geminiProvider = new GeminiSTTProvider();
     if (config.allowMock) this.mockProvider = new LocalFallbackSTTProvider();
+
+    if (config.sttProvider === 'sarvam' && this.sarvamProvider) {
+      this.name = this.sarvamProvider.name;
+    } else if ((config.sttProvider === 'whisper' || config.sttProvider === 'groq') && this.groqProvider) {
+      this.name = this.groqProvider.name;
+    } else if (this.sarvamProvider) {
+      this.name = this.sarvamProvider.name;
+    } else if (this.groqProvider) {
+      this.name = this.groqProvider.name;
+    }
+  }
+
+  private getProviderOrder(): Array<{ label: string; provider: ISTTProvider }> {
+    const order: Array<{ label: string; provider: ISTTProvider }> = [];
+    const pref = config.sttProvider;
+
+    if (pref === 'whisper' || pref === 'groq') {
+      if (this.groqProvider) order.push({ label: 'Groq Whisper', provider: this.groqProvider });
+      if (this.sarvamProvider) order.push({ label: 'Sarvam Saaras v4', provider: this.sarvamProvider });
+      if (this.geminiProvider) order.push({ label: 'Gemini STT', provider: this.geminiProvider });
+    } else if (pref === 'gemini') {
+      if (this.geminiProvider) order.push({ label: 'Gemini STT', provider: this.geminiProvider });
+      if (this.sarvamProvider) order.push({ label: 'Sarvam Saaras v4', provider: this.sarvamProvider });
+      if (this.groqProvider) order.push({ label: 'Groq Whisper', provider: this.groqProvider });
+    } else {
+      // Default: Sarvam AI primary, with optional Whisper and Gemini fallbacks
+      if (this.sarvamProvider) order.push({ label: 'Sarvam Saaras v4', provider: this.sarvamProvider });
+      if (this.groqProvider) order.push({ label: 'Groq Whisper fallback', provider: this.groqProvider });
+      if (this.geminiProvider) order.push({ label: 'Gemini STT fallback', provider: this.geminiProvider });
+    }
+    return order;
   }
 
   async transcribe(
@@ -239,36 +279,28 @@ export class ResilientSTTProvider implements ISTTProvider {
     mimeType: string,
     languageHint?: SupportedLanguage
   ): Promise<STTResult> {
-    // 1. Try Groq Whisper
-    if (this.groqProvider) {
+    const providers = this.getProviderOrder();
+
+    for (const entry of providers) {
       try {
-        console.log('[STT] Transcribing audio with Groq (whisper-large-v3)...');
-        const res = await this.groqProvider.transcribe(audioBuffer, mimeType, languageHint);
-        return res;
-      } catch (groqErr: any) {
-        console.warn(`[STT] Groq transcription error (${groqErr?.message || groqErr}). Falling back to Gemini...`);
+        console.log(`[STT] Transcribing audio with ${entry.label}...`);
+        return await entry.provider.transcribe(audioBuffer, mimeType, languageHint);
+      } catch (err: any) {
+        if (err instanceof UnsupportedAudioFormatError) {
+          throw err;
+        }
+        console.warn(`[STT] ${entry.label} error (${err?.message || err}). Trying next provider...`);
       }
     }
 
-    // 2. Try Gemini STT
-    if (this.geminiProvider) {
-      try {
-        console.log('[STT] Transcribing audio with Gemini fallback...');
-        const res = await this.geminiProvider.transcribe(audioBuffer, mimeType, languageHint);
-        return res;
-      } catch (geminiErr: any) {
-        console.warn(`[STT] Gemini transcription error (${geminiErr?.message || geminiErr}).`);
-      }
-    }
-
-    // 3. Mock fallback (only if enabled)
+    // Mock fallback (only if enabled)
     if (this.mockProvider && config.allowMock) {
-      console.warn('[STT] Both Groq and Gemini failed/unconfigured. Using Local Mock STT (ALLOW_MOCK=true).');
+      console.warn('[STT] Configured STT providers failed/unconfigured. Using Local Mock STT (ALLOW_MOCK=true).');
       return await this.mockProvider.transcribe(audioBuffer, mimeType, languageHint);
     }
 
     throw new Error(
-      'Speech-to-Text failed: Groq and Gemini services are unavailable or unconfigured. Please check GROQ_API_KEY or GEMINI_API_KEY in server/.env.'
+      'Speech-to-Text failed: No configured STT provider succeeded. Please check SARVAM_API_KEY (or GROQ_API_KEY / GEMINI_API_KEY) in server/.env.'
     );
   }
 }
