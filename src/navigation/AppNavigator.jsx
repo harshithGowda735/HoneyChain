@@ -94,6 +94,13 @@ export function AppNavigator() {
       <PublicVerificationModal
         visible={Boolean(publicVerifyCode)}
         batchCode={publicVerifyCode}
+        fallbackBatch={
+          hiveData.batches.find(
+            (b) =>
+              String(b.batchCode || b.id || '').trim().toUpperCase() ===
+              String(publicVerifyCode || '').trim().toUpperCase()
+          ) || null
+        }
         onClose={() => setPublicVerifyCode(null)}
         onScanAnother={() => setPublicScannerVisible(true)}
         onVerified={(code) =>

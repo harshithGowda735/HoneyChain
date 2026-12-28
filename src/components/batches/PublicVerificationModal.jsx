@@ -73,8 +73,8 @@ export function PublicVerificationModal({
           if (isMounted) {
             setVerifiedBatch(resolvedBatch);
             setChainVerification(chainRes);
-            if (onVerified && chainRes?.status === VERIFICATION_STATES.VERIFIED) {
-              onVerified(resolvedBatch.batchCode || batchCode, chainRes.status);
+            if (onVerified && chainRes?.status !== VERIFICATION_STATES.MISMATCH) {
+              onVerified(resolvedBatch.batchCode || batchCode, chainRes?.status || 'checked');
             }
           }
         } else if (isMounted) {
@@ -108,8 +108,8 @@ export function PublicVerificationModal({
     try {
       const chainRes = await verifyBatchProvenance(verifiedBatch);
       setChainVerification(chainRes);
-      if (onVerified && chainRes?.status === VERIFICATION_STATES.VERIFIED) {
-        onVerified(verifiedBatch.batchCode || batchCode, chainRes.status);
+      if (onVerified && chainRes?.status !== VERIFICATION_STATES.MISMATCH) {
+        onVerified(verifiedBatch.batchCode || batchCode, chainRes?.status || 'checked');
       }
     } finally {
       setVerifyingChain(false);

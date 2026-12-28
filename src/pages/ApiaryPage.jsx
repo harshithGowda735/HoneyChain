@@ -30,6 +30,7 @@ import {
   getRecentHiveReadings,
   subscribeToHiveReadings,
 } from '../services/sensorService';
+import { DEMO_GROWING_READINGS } from '../data/demoShowcaseData';
 import { saveHiveMaintenance, getHiveMaintenanceStatus } from '../services/maintenanceService';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -71,7 +72,11 @@ export function ApiaryPage({
   React.useEffect(() => {
     let isMounted = true;
     let unsubscribe = () => {};
-    if (selectedHive?.id && user?.uid) {
+    if (selectedHive?.isDemo) {
+      Promise.resolve().then(() => {
+        if (isMounted) setSelectedHiveReadings(DEMO_GROWING_READINGS);
+      });
+    } else if (selectedHive?.id && user?.uid) {
       getRecentHiveReadings(selectedHive.id, user.uid, 50).then((list) => {
         if (isMounted) {
           if (list.length === 0 && (typeof selectedHive.weight === 'number' || typeof selectedHive.latestWeight === 'number')) {
@@ -556,44 +561,38 @@ export function ApiaryPage({
                       </View>
 
                       <View style={styles.batchActionsRow}>
-                        <TouchableOpacity
-                          style={styles.batchActionBtn}
-                          onPress={() => {
-                            setActiveQrBatch(batch);
-                            setQrModalVisible(true);
-                          }}
-                          activeOpacity={0.75}
-                        >
-                          <Ionicons name="qr-code-outline" size={15} color={colors.primaryDark} />
-                          <Text style={styles.batchActionBtnText}>View QR Code</Text>
-                        </TouchableOpacity>
-
-                        {onOpenPublicVerify && (() => {
+                        {(() => {
                           const isCertVerified =
                             batch.blockchainStatus === 'anchored' ||
                             Boolean(verifiedBatchCodes?.[String(batchCode).trim().toUpperCase()]);
+                          if (isCertVerified) {
+                            return (
+                              <TouchableOpacity
+                                style={styles.batchActionBtn}
+                                onPress={() => {
+                                  setActiveQrBatch(batch);
+                                  setQrModalVisible(true);
+                                }}
+                                activeOpacity={0.75}
+                              >
+                                <Ionicons name="qr-code-outline" size={15} color={colors.primaryDark} />
+                                <Text style={styles.batchActionBtnText}>View QR Code</Text>
+                              </TouchableOpacity>
+                            );
+                          }
+                          if (!onOpenPublicVerify) return null;
                           return (
                             <TouchableOpacity
-                              style={[
-                                styles.batchVerifyBtn,
-                                isCertVerified && styles.batchVerifyBtnVerified,
-                              ]}
+                              style={styles.batchVerifyBtn}
                               onPress={() => onOpenPublicVerify(batchCode)}
                               activeOpacity={0.75}
                             >
                               <Ionicons
-                                name={isCertVerified ? 'checkmark-circle' : 'shield-checkmark-outline'}
+                                name="shield-checkmark-outline"
                                 size={15}
-                                color={isCertVerified ? colors.status.healthy.indicator : colors.sage}
+                                color={colors.sage}
                               />
-                              <Text
-                                style={[
-                                  styles.batchVerifyBtnText,
-                                  isCertVerified && styles.batchVerifyBtnTextVerified,
-                                ]}
-                              >
-                                {isCertVerified ? 'Verified' : 'Verify Certificate'}
-                              </Text>
+                              <Text style={styles.batchVerifyBtnText}>Verify Certificate</Text>
                             </TouchableOpacity>
                           );
                         })()}
@@ -956,12 +955,9 @@ export function ApiaryPage({
         onClose={() => setRecordHarvestVisible(false)}
         onSubmitHarvest={async (harvestPayload) => {
           if (onAddBatch) {
-            const created = await onAddBatch(harvestPayload);
-            if (created) {
-              setActiveQrBatch(created);
-              setQrModalVisible(true);
-            }
+            return await onAddBatch(harvestPayload);
           }
+          return null;
         }}
       />
 

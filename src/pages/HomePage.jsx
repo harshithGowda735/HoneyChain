@@ -38,10 +38,11 @@ export function HomePage({
   const { t } = useLanguage();
   const [refreshing, setRefreshing] = React.useState(false);
 
-  // 1. Evaluate Temperature State Transitions & Trigger Phone Notifications
+  // 1. Evaluate Temperature State Transitions & Trigger Phone Notifications (real hives only)
   React.useEffect(() => {
-    if (user?.uid && hives.length > 0) {
-      evaluateHivesTelemetry(user.uid, hives).catch((err) =>
+    const realHives = hives.filter((h) => !h.isDemo);
+    if (user?.uid && realHives.length > 0) {
+      evaluateHivesTelemetry(user.uid, realHives).catch((err) =>
         console.log('[HomePage] Telemetry evaluation notice:', err?.message)
       );
     }
@@ -156,7 +157,7 @@ export function HomePage({
               {t('welcome')}, {beekeeperName}
             </Text>
             <Text style={styles.greetingSub}>
-              {hasHives ? `${hives.length} active colonies producing raw honey` : 'Welcome to your digital apiary'}
+              {hasHives ? `${activeColonies.length} active colonies producing raw honey` : 'Welcome to your digital apiary'}
             </Text>
           </View>
 
@@ -274,10 +275,10 @@ export function HomePage({
               )}
             </View>
           </View>
-          <Text style={styles.statValue}>{stats?.totalHives || 0}</Text>
+          <Text style={styles.statValue}>{activeColonies.length}</Text>
           <Text style={styles.statLabel}>{t('registeredHives')}</Text>
           <Text style={styles.statSub}>
-            {stats?.totalHives === 1 ? '1 active colony' : `${stats?.totalHives || 0} active colonies`}
+            {activeColonies.length === 1 ? '1 active colony' : `${activeColonies.length} active colonies`}
           </Text>
         </AppCard>
 

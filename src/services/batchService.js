@@ -115,13 +115,16 @@ export async function getUserBatches(uid) {
     const snapshot = await withTimeout(getDocs(q), 2000);
 
     if (!snapshot.empty) {
-      const batches = snapshot.docs.map((docSnap) => ({
+      const remoteBatches = snapshot.docs.map((docSnap) => ({
         id: docSnap.id,
         ...docSnap.data(),
       }));
+      const remoteIds = new Set(remoteBatches.map((b) => b.id));
+      const localOnly = localBatches.filter((b) => b?.id && !remoteIds.has(b.id));
+      const merged = [...localOnly, ...remoteBatches];
 
       // Sort descending by creation timestamp
-      const sorted = batches.sort((a, b) => {
+      const sorted = merged.sort((a, b) => {
         const timeA = a.createdAt?.toMillis
           ? a.createdAt.toMillis()
           : (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.createdAt || 0).getTime());
