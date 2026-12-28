@@ -1,16 +1,23 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../../constants/colors';
 import { spacing, borderRadius, typography, shadows } from '../../constants/layout';
 import AppCard from '../common/AppCard';
 import AppButton from '../common/AppButton';
 import { useLanguage } from '../../context/LanguageContext';
-import { RELEVANCE_STATUSES } from '../../utils/schemeRelevance';
+import {
+  BeehiveIllustration,
+  HoneyJarIllustration,
+  HoneyBearIllustration,
+  HoneyDropIllustration,
+} from '../illustrations';
+
+const FARMER_SCHEME_THUMB = require('../../../assets/images/schemes-hero-modi-farmer.jpg');
 
 export function SchemeCard({
   scheme,
-  relevance,
+  index = 0,
   isBookmarked = false,
   onToggleBookmark,
   onPressDetails,
@@ -31,7 +38,39 @@ export function SchemeCard({
     ? scheme.simpleBenefitHi
     : scheme.simpleBenefit || scheme.benefits;
 
-  const isMatched = relevance?.status === RELEVANCE_STATUSES.POTENTIALLY_RELEVANT;
+  const visualSlot = index % 5;
+
+  const renderCardVisual = () => {
+    if (visualSlot === 0) {
+      return <Image source={FARMER_SCHEME_THUMB} style={styles.schemeThumb} resizeMode="cover" />;
+    }
+    if (visualSlot === 1) {
+      return (
+        <View style={[styles.schemeThumb, styles.schemeIconThumb, { backgroundColor: '#FFF0C2' }]}>
+          <BeehiveIllustration size={48} />
+        </View>
+      );
+    }
+    if (visualSlot === 2) {
+      return (
+        <View style={[styles.schemeThumb, styles.schemeIconThumb, { backgroundColor: '#E8F2EC' }]}>
+          <HoneyJarIllustration size={46} />
+        </View>
+      );
+    }
+    if (visualSlot === 3) {
+      return (
+        <View style={[styles.schemeThumb, styles.schemeIconThumb, { backgroundColor: '#FDE8CC' }]}>
+          <HoneyBearIllustration size={52} />
+        </View>
+      );
+    }
+    return (
+      <View style={[styles.schemeThumb, styles.schemeIconThumb, { backgroundColor: '#FFF5D6' }]}>
+        <HoneyDropIllustration size={44} />
+      </View>
+    );
+  };
 
   return (
     <AppCard
@@ -40,28 +79,27 @@ export function SchemeCard({
       onPress={() => onPressDetails && onPressDetails(scheme)}
       activeOpacity={0.85}
     >
-      {/* Top Header Row: Authority + Eligible Pill + Bookmark */}
-      <View style={styles.topRow}>
-        <View style={styles.badgeGroup}>
-          <View style={[styles.authorityBadge, isCentral ? styles.centralBadge : styles.stateBadge]}>
-            <Ionicons
-              name="business-outline"
-              size={12}
-              color={isCentral ? colors.primaryDark : colors.sageDark}
-            />
-            <Text style={[styles.authorityText, isCentral ? styles.centralText : styles.stateText]}>
-              {isCentral ? t('filterCentral', 'Central Govt') : t('filterKarnataka', 'Karnataka State')}
-            </Text>
-          </View>
+      {/* Top Accent Bar */}
+      <View
+        style={[
+          styles.accentBar,
+          { backgroundColor: isCentral ? colors.primary : colors.sage },
+        ]}
+      />
 
-          {isMatched && (
-            <View style={styles.eligiblePill}>
-              <Ionicons name="checkmark-circle" size={12} color={colors.status.healthy.indicator} />
-              <Text style={styles.eligibleText}>Eligible</Text>
-            </View>
+      {/* Scheme Hero Row with Distinct Visual & Bookmark */}
+      <View style={styles.heroRow}>
+        {renderCardVisual()}
+        <View style={{ flex: 1 }}>
+          <Text style={styles.schemeTitle} numberOfLines={2}>
+            {displayName}
+          </Text>
+          {Boolean(scheme.ministry || scheme.department) && (
+            <Text style={styles.ministrySub} numberOfLines={1}>
+              {scheme.ministry || scheme.department}
+            </Text>
           )}
         </View>
-
         <TouchableOpacity
           onPress={() => onToggleBookmark && onToggleBookmark(scheme.id)}
           style={styles.bookmarkBtn}
@@ -75,11 +113,6 @@ export function SchemeCard({
           />
         </TouchableOpacity>
       </View>
-
-      {/* Scheme Name */}
-      <Text style={styles.schemeTitle} numberOfLines={2}>
-        {displayName}
-      </Text>
 
       {/* Subsidy / Benefit Highlight */}
       <View style={styles.subsidyBanner}>
@@ -110,8 +143,41 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderRadius: borderRadius.xl,
     borderColor: colors.softAmber,
+    backgroundColor: '#FFF8E3',
+    overflow: 'hidden',
+    ...shadows.md,
+  },
+  accentBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 4,
+  },
+  heroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 2,
+    marginTop: 2,
+    marginBottom: spacing.sm,
+  },
+  schemeThumb: {
+    width: 64,
+    height: 64,
+    borderRadius: borderRadius.lg,
+    borderWidth: 1.5,
+    borderColor: colors.softAmber,
     backgroundColor: '#FFF3CC',
-    ...shadows.card,
+  },
+  schemeIconThumb: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  ministrySub: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    fontWeight: typography.weight.medium,
   },
   topRow: {
     flexDirection: 'row',
@@ -177,8 +243,7 @@ const styles = StyleSheet.create({
     fontSize: typography.size.md,
     fontWeight: typography.weight.bold,
     color: colors.textPrimary,
-    marginTop: 2,
-    marginBottom: spacing.sm,
+    marginBottom: 3,
     lineHeight: 21,
   },
   subsidyBanner: {

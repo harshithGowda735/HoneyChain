@@ -8,7 +8,10 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
+  Image,
 } from 'react-native';
+
+const FARMER_APIARY_BANNER = require('../../assets/images/schemes-hero-modi-farmer.jpg');
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../constants/colors';
 import { spacing, borderRadius, typography, shadows } from '../constants/layout';
@@ -172,14 +175,17 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
           />
         }
       >
-        {/* Auto Location & Central Government Match Banner */}
-        <View style={styles.autoLocationBanner}>
-          <View style={styles.locationIconBox}>
-            <Ionicons name="location" size={18} color={colors.primaryDark} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.autoLocationTitle}>
-              {userState} & Central Schemes
+        {/* Sweet Revolution Farmer & Govt Schemes Hero Banner */}
+        <View style={styles.heroBannerCard}>
+          <Image
+            source={FARMER_APIARY_BANNER}
+            style={styles.heroBannerImage}
+            resizeMode="contain"
+          />
+          <View style={styles.heroOverlay}>
+            <Text style={styles.heroHeadline}>Beekeeping Grants & Subsidies</Text>
+            <Text style={styles.heroSubtext}>
+              {userState} & Central support for colonies, boxes & honey extractors
             </Text>
           </View>
         </View>
@@ -210,7 +216,7 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
           </View>
         ) : filteredSchemes.length > 0 ? (
           <View style={styles.schemesList}>
-            {filteredSchemes.map((scheme) => {
+            {filteredSchemes.map((scheme, index) => {
               const relevance = evaluateSchemeRelevance(scheme, userProfile || {}, hivesCount);
               const isBookmarked = bookmarks.has(scheme.id);
 
@@ -218,6 +224,7 @@ export function SchemesPage({ onBack, hivesCount = 0 }) {
                 <SchemeCard
                   key={scheme.id}
                   scheme={scheme}
+                  index={index}
                   relevance={relevance}
                   isBookmarked={isBookmarked}
                   onToggleBookmark={handleToggleBookmark}
@@ -287,37 +294,74 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
     paddingBottom: spacing.xxxl + 32,
   },
-  autoLocationBanner: {
+  heroBannerCard: {
+    borderRadius: borderRadius.xl,
+    overflow: 'hidden',
+    marginBottom: spacing.md,
+    borderWidth: 1.5,
+    borderColor: colors.softAmber,
+    backgroundColor: '#FFF3CC',
+    ...shadows.md,
+  },
+  heroBannerImage: {
+    width: '100%',
+    height: 210,
+    backgroundColor: '#FFF8E3',
+  },
+  heroOverlay: {
+    padding: spacing.md,
+    backgroundColor: '#FFF8E3',
+    borderTopWidth: 1,
+    borderTopColor: colors.softAmber,
+  },
+  heroTopPills: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: borderRadius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.softAmber,
-    gap: spacing.sm,
-    ...shadows.sm,
+    justifyContent: 'space-between',
+    marginBottom: 6,
+    gap: spacing.xs,
   },
-  locationIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#FFFFFF',
+  heroTagPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryDark,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: borderRadius.full,
+  },
+  heroTagText: {
+    fontSize: 10,
+    fontWeight: typography.weight.bold,
+    color: '#FFFDF7',
+    letterSpacing: 0.4,
+  },
+  heroCountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: borderRadius.full,
     borderWidth: 1,
     borderColor: colors.softAmber,
   },
-  autoLocationTitle: {
-    fontSize: typography.size.xs + 1,
+  heroCountText: {
+    fontSize: 11,
     fontWeight: typography.weight.bold,
     color: colors.primaryDark,
   },
-  autoLocationSub: {
-    fontSize: typography.size.xs - 1,
+  heroHeadline: {
+    fontSize: typography.size.lg,
+    fontWeight: typography.weight.bold,
+    color: colors.textPrimary,
+  },
+  heroSubtext: {
+    fontSize: typography.size.xs,
     color: colors.textSecondary,
-    marginTop: 1,
+    marginTop: 2,
+    lineHeight: 16,
   },
   searchContainer: {
     flexDirection: 'row',

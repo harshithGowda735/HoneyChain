@@ -29,6 +29,7 @@ import {
   AmbiguousDeviceMappingError,
 } from './services/telemetryIngest';
 import { createTelemetryRateLimiter } from './middleware/telemetryRateLimit';
+import { UnsupportedAudioFormatError } from './providers/sarvamStt';
 
 // Fail loudly at startup if required keys are missing (unless ALLOW_MOCK=true)
 validateStartupConfig();
@@ -88,6 +89,9 @@ const handleHealth = async (_req: Request, res: Response): Promise<void> => {
       environment: config.isProduction ? 'production' : process.env.NODE_ENV || 'development',
       service: 'HoneyChain AI Voice & IoT Backend',
       knowledgeChunksIndexed: index.length,
+      sttProvider: config.sttProvider,
+      sarvamConfigured: Boolean(config.sarvamApiKey),
+      sarvamSttModel: config.sarvamSttModel,
       groqConfigured: Boolean(config.groqApiKey),
       geminiConfigured: Boolean(config.geminiApiKey),
       geminiModel: config.geminiModel,
@@ -438,7 +442,8 @@ app.post(
 // Global Error Handler
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   console.error('[API Server Error]', err?.message || err);
-  res.status(err.status || 500).json({
+  const status = err instanceof UnsupportedAudioFormatError ? 400 : err.status || 500;
+  res.status(status).json({
     success: false,
     error: err.message || 'Internal voice assistant server error',
   });

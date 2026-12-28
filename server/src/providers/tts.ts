@@ -288,22 +288,45 @@ export class EdgeTTSProvider implements ITTSProvider {
 }
 
 /**
- * Resilient TTS Provider: Gemini TTS primary -> Edge TTS fallback -> on-device speech fallback
+ * Resilient TTS Provider:
+ * - Default (TTS_PROVIDER=edge): Fast Edge TTS (~500ms MP3) -> Gemini TTS fallback -> on-device speech
+ * - When TTS_PROVIDER=gemini: Gemini TTS -> Edge TTS fallback -> on-device speech
  */
 export class ResilientTTSProvider implements ITTSProvider {
-  name = 'Resilient-Gemini-Edge-TTS';
-  private primary = new GeminiTTSProvider();
-  private fallback = new EdgeTTSProvider();
+  name = 'Resilient-TTS';
+  private gemini = new GeminiTTSProvider();
+  private edge = new EdgeTTSProvider();
+
+  constructor() {
+    this.name =
+      config.ttsProvider === 'gemini' && config.geminiApiKey
+        ? this.gemini.name
+        : this.edge.name;
+  }
 
   async synthesize(text: string, language: SupportedLanguage): Promise<TTSResult> {
-    if (config.geminiApiKey) {
+    if (config.ttsProvider === 'gemini' && config.geminiApiKey) {
       try {
-        return await this.primary.synthesize(text, language);
+        return await this.gemini.synthesize(text, language);
       } catch (err: any) {
         console.warn(`[TTS] Gemini TTS failed (${err?.message || err}). Falling back to Edge TTS.`);
       }
+      return this.edge.synthesize(text, language);
     }
-    return this.fallback.synthesize(text, language);
+
+    const edgeRes = await this.edge.synthesize(text, language);
+    if (!edgeRes.onDeviceFallback && edgeRes.audioBase64) {
+      return edgeRes;
+    }
+
+    if (config.geminiApiKey) {
+      try {
+        return await this.gemini.synthesize(text, language);
+      } catch (err: any) {
+        console.warn(`[TTS] Gemini TTS fallback failed (${err?.message || err}).`);
+      }
+    }
+    return edgeRes;
   }
 }
 

@@ -48,29 +48,6 @@ export function HomePage({
     }
   }, [user?.uid, hives]);
 
-  // 2. Evaluate Harvest Suggestions for Specific Hive Boxes
-  const harvestSuggestions = React.useMemo(() => {
-    return evaluateHarvestSuggestions(hives, batches);
-  }, [hives, batches]);
-
-  // Track notified suggestions to prevent repeated phone buzzes
-  const notifiedSuggestionsRef = React.useRef(new Set());
-  React.useEffect(() => {
-    harvestSuggestions.forEach((sugg) => {
-      if (!notifiedSuggestionsRef.current.has(sugg.hiveId)) {
-        notifiedSuggestionsRef.current.add(sugg.hiveId);
-        notifyHarvestSuggestion(sugg);
-      }
-    });
-  }, [harvestSuggestions]);
-
-  // 3. Detect any Hives in Active Alert or Needing Inspection
-  const criticalTempHive = React.useMemo(() => {
-    return hives.find(
-      (h) => typeof h.temperature === 'number' && (h.temperature >= 38.0 || h.temperature <= 29.0)
-    );
-  }, [hives]);
-
   const harvestedHiveIds = React.useMemo(() => {
     const ids = new Set();
     batches.forEach((b) => {
@@ -89,19 +66,47 @@ export function HomePage({
     [hives, harvestedHiveIds]
   );
 
+  const realActiveColonies = React.useMemo(
+    () => activeColonies.filter((h) => !h.isDemo),
+    [activeColonies]
+  );
+
+  // 2. Evaluate Harvest Suggestions for Specific Real Active Hive Boxes
+  const harvestSuggestions = React.useMemo(() => {
+    return evaluateHarvestSuggestions(realActiveColonies, batches);
+  }, [realActiveColonies, batches]);
+
+  // Track notified suggestions to prevent repeated phone buzzes
+  const notifiedSuggestionsRef = React.useRef(new Set());
+  React.useEffect(() => {
+    harvestSuggestions.forEach((sugg) => {
+      if (!notifiedSuggestionsRef.current.has(sugg.hiveId)) {
+        notifiedSuggestionsRef.current.add(sugg.hiveId);
+        notifyHarvestSuggestion(sugg);
+      }
+    });
+  }, [harvestSuggestions]);
+
+  // 3. Detect any Real Active Hives in Active Alert or Needing Inspection
+  const criticalTempHive = React.useMemo(() => {
+    return realActiveColonies.find(
+      (h) => typeof h.temperature === 'number' && (h.temperature >= 38.0 || h.temperature <= 29.0)
+    );
+  }, [realActiveColonies]);
+
   const dueInspectionHive = React.useMemo(() => {
-    for (const h of activeColonies) {
+    for (const h of realActiveColonies) {
       const status = getHiveMaintenanceStatus(h);
       if (status?.isInspectionDue) return h;
     }
     return null;
-  }, [activeColonies]);
+  }, [realActiveColonies]);
 
-  // Compute healthy vs attention counts
+  // Compute healthy vs attention counts across active colonies
   const { healthyCount, attentionCount } = React.useMemo(() => {
     let healthy = 0;
     let attention = 0;
-    hives.forEach((h) => {
+    activeColonies.forEach((h) => {
       const st = (h.status || 'healthy').toLowerCase();
       if (st === 'attention' || st === 'warning' || st === 'critical') {
         attention++;
@@ -110,7 +115,7 @@ export function HomePage({
       }
     });
     return { healthyCount: healthy, attentionCount: attention };
-  }, [hives]);
+  }, [activeColonies]);
 
   const handleRefresh = React.useCallback(async () => {
     setRefreshing(true);
