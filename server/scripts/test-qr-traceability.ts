@@ -73,8 +73,12 @@ function createInMemoryFirestore() {
         name: 'Colony Alpha',
         apiaryName: 'Cauvery Honey Farm',
         location: 'Kodagu, Karnataka',
+        sensorDeviceId: 'HC-ESP32-01',
         temperature: 34.2,
         lastReadingAt: '2026-12-30T10:00:00Z',
+        lastInspectedAt: '2026-12-28T09:30:00Z',
+        lastCleanedAt: '2026-12-25T11:00:00Z',
+        lastMaintenanceNotes: 'Healthy brood pattern, no mites observed',
       },
     },
     users: {
@@ -205,6 +209,7 @@ async function runTests() {
       boxNumber: 'box-07',
       boxPhotoBase64: samplePhotoDataUri,
       keeperId: 'keeper_uid_1',
+      keeperPhotoUrl: samplePhotoDataUri,
       publicBaseUrl: 'https://honeychain-production.up.railway.app',
     },
     db as any
@@ -217,6 +222,10 @@ async function runTests() {
   assert.strictEqual(generated.hiveId, 'hive_alpha');
   assert.strictEqual(generated.keeperId, 'keeper_uid_1');
   assert.strictEqual(generated.keeperName, 'Ramesh Gowda');
+  assert(generated.keeperPhotoUrl && generated.keeperPhotoUrl.includes(`_keeper/photo`));
+  assert.strictEqual(generated.iotMonitored, true);
+  assert.strictEqual(generated.hiveTemperature, 34.2);
+  assert.strictEqual(generated.lastInspectedAt, '2026-12-28T09:30:00Z');
   assert.strictEqual(generated.ownerPublicName, 'Kodagu Apiary Collective');
   assert(generated.qrGeneratedAt && !Number.isNaN(Date.parse(generated.qrGeneratedAt)));
   assert(generated.verificationUrl.startsWith('https://honeychain-production.up.railway.app/verify/HC-2026-2026?qr='));
@@ -293,6 +302,13 @@ async function runTests() {
     assert(html.includes('Ramesh Gowda'));
     assert(html.includes('BOX-07'));
     assert(html.includes(`/api/public/qr/${generated.qrId}/photo`));
+    assert(html.includes(`/api/public/qr/${generated.qrId}_keeper/photo`));
+    assert(html.includes('Monitored with IoT'));
+    assert(html.includes('34.2 °C'));
+    assert(html.includes('Healthy brood pattern, no mites observed'));
+    assert(html.includes('href="tel:+919999988888"'));
+    assert(html.includes('Contact Owner'));
+    assert(!html.includes('honeychain://'));
     assert(!html.includes('Transaction Hash'));
     console.log('✅ PASS: Public HTML page renders VERIFIED, owner/keeper/box info, and photo without blockchain jargon');
 

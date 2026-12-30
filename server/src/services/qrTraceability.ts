@@ -13,8 +13,10 @@ export interface GenerateQrInput {
   boxPhotoUrl?: string;
   keeperId: string;
   keeperName?: string;
+  keeperPhotoUrl?: string;
   ownerPublicName?: string;
   ownerPublicDetails?: string;
+  ownerContactPhone?: string;
   publicBaseUrl?: string;
 }
 
@@ -30,9 +32,16 @@ export interface GenerateQrResult {
   originLocation: string;
   keeperId: string;
   keeperName: string;
+  keeperPhotoUrl: string | null;
   ownerPublicName: string;
   ownerPublicDetails: string;
+  ownerContactPhone: string | null;
   boxPhotoUrl: string;
+  iotMonitored: boolean;
+  hiveTemperature: number | null;
+  lastInspectedAt: string | null;
+  lastCleanedAt: string | null;
+  lastInspectionNotes: string | null;
   qrGeneratedAt: string;
   verificationUrl: string;
   provenanceDigest: string;
@@ -225,6 +234,9 @@ export async function generateQrTraceabilityRecord(
         ? `Organization • ${originApiary}`
         : `Independent Beekeeper • ${originApiary}`)
   ).trim();
+  const rawContactPhone = String(input.ownerContactPhone || userData.phoneNumber || '').trim();
+  const cleanedPhone = rawContactPhone.replace(/[^\d+]/g, '');
+  const ownerContactPhone = cleanedPhone.replace(/\D/g, '').length >= 7 ? cleanedPhone : null;
 
   // 3. Generate QR ID, server timestamp, public URL, and provenance digest
   const suffix = crypto.randomBytes(4).toString('hex').toUpperCase();
@@ -246,7 +258,7 @@ export async function generateQrTraceabilityRecord(
     originLocation,
   });
 
-  // 4. Persist box photo and resolve public HTTPS photo URL
+  // 4. Persist box photo and optional keeper photo, resolving public HTTPS URLs
   let boxPhotoUrl = externalPhotoUrl;
   if (parsedPhoto) {
     await db.collection('public_qr_photos').doc(qrId).set({
@@ -262,6 +274,45 @@ export async function generateQrTraceabilityRecord(
     boxPhotoUrl = `${baseUrl}/api/public/qr/${encodeURIComponent(qrId)}/photo`;
   }
 
+  let keeperPhotoUrl: string | null = null;
+  const rawKeeperPhoto = String(input.keeperPhotoUrl || userData.photoUrl || '').trim();
+  if (rawKeeperPhoto) {
+    if (/^https:\/\/.+/i.test(rawKeeperPhoto)) {
+      keeperPhotoUrl = rawKeeperPhoto;
+    } else if (rawKeeperPhoto.startsWith('data:image/')) {
+      try {
+        const parsedKeeperPhoto = parsePhotoBase64(rawKeeperPhoto);
+        if (parsedKeeperPhoto) {
+          const keeperPhotoDocId = `${qrId}_keeper`;
+          await db.collection('public_qr_photos').doc(keeperPhotoDocId).set({
+            qrId: keeperPhotoDocId,
+            batchId: resolvedBatchId,
+            batchCode,
+            mimeType: parsedKeeperPhoto.mimeType,
+            dataBase64: parsedKeeperPhoto.base64,
+            byteLength: parsedKeeperPhoto.byteLength,
+            createdAt: qrGeneratedAt,
+          });
+          keeperPhotoUrl = `${baseUrl}/api/public/qr/${encodeURIComponent(keeperPhotoDocId)}/photo`;
+        }
+      } catch (_) {}
+    }
+  }
+
+  const iotMonitored = Boolean(
+    String(hiveData.sensorDeviceId || hiveData.deviceId || '').trim() ||
+      (typeof hiveData.temperature === 'number' && Number.isFinite(hiveData.temperature))
+  );
+  const hiveTemperature =
+    typeof hiveData.temperature === 'number' && Number.isFinite(hiveData.temperature)
+      ? hiveData.temperature
+      : null;
+  const lastInspectedAt = hiveData.lastInspectedAt ? String(hiveData.lastInspectedAt) : null;
+  const lastCleanedAt = hiveData.lastCleanedAt ? String(hiveData.lastCleanedAt) : null;
+  const lastInspectionNotes = hiveData.lastMaintenanceNotes
+    ? String(hiveData.lastMaintenanceNotes)
+    : null;
+
   const boxEntry = {
     qrId,
     batchId: resolvedBatchId,
@@ -273,9 +324,16 @@ export async function generateQrTraceabilityRecord(
     originLocation,
     keeperId: input.keeperId,
     keeperName,
+    keeperPhotoUrl,
     ownerPublicName,
     ownerPublicDetails,
+    ownerContactPhone,
     boxPhotoUrl,
+    iotMonitored,
+    hiveTemperature,
+    lastInspectedAt,
+    lastCleanedAt,
+    lastInspectionNotes,
     qrGeneratedAt,
     verificationUrl,
     provenanceDigest,
@@ -296,8 +354,10 @@ export async function generateQrTraceabilityRecord(
       qrPayload: verificationUrl,
       keeperId: input.keeperId,
       keeperName,
+      keeperPhotoUrl,
       ownerPublicName,
       ownerPublicDetails,
+      ownerContactPhone,
       provenanceDigest,
       boxes: updatedBoxes,
       updatedAt: qrGeneratedAt,
@@ -328,8 +388,15 @@ export async function generateQrTraceabilityRecord(
     qrGeneratedAt,
     verificationUrl,
     keeperName,
+    keeperPhotoUrl,
     ownerPublicName,
     ownerPublicDetails,
+    ownerContactPhone,
+    iotMonitored,
+    hiveTemperature,
+    lastInspectedAt,
+    lastCleanedAt,
+    lastInspectionNotes,
     provenanceDigest,
     publishedAt: qrGeneratedAt,
   };
