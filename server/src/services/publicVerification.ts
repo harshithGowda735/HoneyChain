@@ -19,14 +19,20 @@ export interface PublicBatchVerificationResponse {
   sourceHiveNames: string[];
   hiveTemperature: number | null;
   hiveLastReadingAt: string | null;
+  iotMonitored: boolean;
+  lastInspectedAt: string | null;
+  lastCleanedAt: string | null;
+  lastInspectionNotes: string | null;
   status: string;
   boxNumber: string | null;
   boxPhotoUrl: string | null;
   qrId: string | null;
   qrGeneratedAt: string | null;
   keeperName: string | null;
+  keeperPhotoUrl: string | null;
   ownerPublicName: string | null;
   ownerPublicDetails: string | null;
+  ownerContactPhone: string | null;
   blockchainStatus: 'verified' | 'pending' | 'not_anchored' | 'verification_unavailable' | 'mismatch';
   txHash: string | null;
   networkName: string | null;
@@ -57,8 +63,15 @@ const PUBLIC_ALLOWLIST_KEYS = [
   'qrId',
   'qrGeneratedAt',
   'keeperName',
+  'keeperPhotoUrl',
+  'iotMonitored',
+  'hiveTemperature',
+  'lastInspectedAt',
+  'lastCleanedAt',
+  'lastInspectionNotes',
   'ownerPublicName',
   'ownerPublicDetails',
+  'ownerContactPhone',
   'provenanceDigest',
   'boxes',
   'blockchainStatus',
@@ -164,10 +177,23 @@ export async function getPublicBatchVerificationData(
 
   const effectiveRecord = matchedQrRecord ? { ...rawBatch, ...matchedQrRecord } : rawBatch;
 
-  // 2. Fetch non-PII hive telemetry summary (temperature + timestamp) if hiveId is present
-  let hiveTemperature: number | null = null;
+  // 2. Fetch non-PII hive telemetry summary (temperature, IoT status, inspection logs) if hiveId is present
+  let hiveTemperature: number | null =
+    typeof effectiveRecord.hiveTemperature === 'number' && Number.isFinite(effectiveRecord.hiveTemperature)
+      ? effectiveRecord.hiveTemperature
+      : null;
   let hiveLastReadingAt: string | null = null;
   let hiveNameFallback: string | null = null;
+  let iotMonitored = Boolean(effectiveRecord.iotMonitored);
+  let lastInspectedAt: string | null = effectiveRecord.lastInspectedAt
+    ? toIsoString(effectiveRecord.lastInspectedAt)
+    : null;
+  let lastCleanedAt: string | null = effectiveRecord.lastCleanedAt
+    ? toIsoString(effectiveRecord.lastCleanedAt)
+    : null;
+  let lastInspectionNotes: string | null = effectiveRecord.lastInspectionNotes
+    ? String(effectiveRecord.lastInspectionNotes)
+    : null;
 
   if (effectiveRecord.hiveId) {
     try {
@@ -179,6 +205,18 @@ export async function getPublicBatchVerificationData(
         }
         hiveLastReadingAt = toIsoString(hiveData.lastReadingAt || hiveData.updatedAt);
         hiveNameFallback = hiveData.name || null;
+        if (String(hiveData.sensorDeviceId || hiveData.deviceId || '').trim() || hiveTemperature !== null) {
+          iotMonitored = true;
+        }
+        if (hiveData.lastInspectedAt) {
+          lastInspectedAt = toIsoString(hiveData.lastInspectedAt);
+        }
+        if (hiveData.lastCleanedAt) {
+          lastCleanedAt = toIsoString(hiveData.lastCleanedAt);
+        }
+        if (hiveData.lastMaintenanceNotes) {
+          lastInspectionNotes = String(hiveData.lastMaintenanceNotes);
+        }
       }
     } catch (_) {}
   }
@@ -283,16 +321,22 @@ export async function getPublicBatchVerificationData(
     sourceHiveNames: sourceHives,
     hiveTemperature,
     hiveLastReadingAt,
+    iotMonitored,
+    lastInspectedAt,
+    lastCleanedAt,
+    lastInspectionNotes,
     status: String(effectiveRecord.status || 'Harvested'),
     boxNumber: effectiveRecord.boxNumber ? String(effectiveRecord.boxNumber) : null,
     boxPhotoUrl: effectiveRecord.boxPhotoUrl ? String(effectiveRecord.boxPhotoUrl) : null,
     qrId: effectiveRecord.qrId ? String(effectiveRecord.qrId) : null,
     qrGeneratedAt: effectiveRecord.qrGeneratedAt ? String(effectiveRecord.qrGeneratedAt) : null,
     keeperName: effectiveRecord.keeperName ? String(effectiveRecord.keeperName) : null,
+    keeperPhotoUrl: effectiveRecord.keeperPhotoUrl ? String(effectiveRecord.keeperPhotoUrl) : null,
     ownerPublicName: effectiveRecord.ownerPublicName
       ? String(effectiveRecord.ownerPublicName)
       : effectiveRecord.originApiary || effectiveRecord.apiaryName || null,
     ownerPublicDetails: effectiveRecord.ownerPublicDetails ? String(effectiveRecord.ownerPublicDetails) : null,
+    ownerContactPhone: effectiveRecord.ownerContactPhone ? String(effectiveRecord.ownerContactPhone) : null,
     blockchainStatus,
     txHash: storedAnchor.txHash || null,
     networkName: chainResult.networkName || storedAnchor.networkName || null,
@@ -361,9 +405,14 @@ export function renderPublicVerificationHtml(
         note: data.verificationError || 'This batch record could not be verified.',
       };
 
-  const formattedQrDate = data.qrGeneratedAt
-    ? escapeHtml(new Date(data.qrGeneratedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }))
-    : null;
+  const formatShortDate = (iso: string | null) =>
+    iso
+      ? escapeHtml(new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }))
+      : null;
+
+  const formattedQrDate = formatShortDate(data.qrGeneratedAt);
+  const formattedInspectedDate = formatShortDate(data.lastInspectedAt);
+  const formattedCleanedDate = formatShortDate(data.lastCleanedAt);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -379,10 +428,15 @@ export function renderPublicVerificationHtml(
     .brand-sub { font-size: 12px; color: #817565; }
     .card { background: #FFFEF8; border: 1.5px solid #EFE3C9; border-radius: 20px; padding: 22px; margin-bottom: 14px; box-shadow: 0 6px 20px rgba(73,61,50,0.06); }
     .status-pill { display: inline-block; padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: 0.5px; background: ${badge.bg}; color: ${badge.fg}; }
+    .iot-pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #E8F2EC; color: #07583F; }
     .batch-code { font-size: 24px; font-weight: 800; margin: 10px 0 4px; color: #493D32; }
     .note { font-size: 13px; color: #817565; line-height: 1.45; margin: 4px 0 0; }
     .photo-wrap { margin-top: 14px; border-radius: 14px; overflow: hidden; border: 1px solid #EFE3C9; background: #FAF3E3; }
     .box-photo { width: 100%; max-height: 280px; object-fit: cover; display: block; }
+    .keeper-header { display: flex; align-items: center; gap: 12px; padding: 8px 0 12px; border-bottom: 1px solid #EFE3C9; margin-bottom: 4px; }
+    .keeper-avatar { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 2px solid #F5AC19; background: #FAF3E3; flex-shrink: 0; }
+    .keeper-meta-title { font-size: 15px; font-weight: 800; color: #493D32; }
+    .keeper-meta-sub { font-size: 12px; color: #817565; margin-top: 2px; }
     .section-heading { font-size: 13px; font-weight: 800; color: #817565; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 6px; }
     .row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #EFE3C9; font-size: 14px; }
     .row:last-child { border-bottom: none; }
@@ -413,12 +467,38 @@ export function renderPublicVerificationHtml(
     </div>
 
     <div class="card">
-      <div class="section-heading">Owner &amp; Keeper</div>
+      <div class="section-heading">Owner &amp; Beekeeper</div>
+      ${
+        data.keeperPhotoUrl || data.keeperName
+          ? `<div class="keeper-header">
+              ${
+                data.keeperPhotoUrl
+                  ? `<img class="keeper-avatar" src="${escapeHtml(data.keeperPhotoUrl)}" alt="Beekeeper ${escapeHtml(data.keeperName || '')}" onerror="this.style.display='none'" />`
+                  : ''
+              }
+              <div>
+                <div class="keeper-meta-title">${escapeHtml(data.keeperName || data.ownerPublicName || 'Registered Beekeeper')}</div>
+                <div class="keeper-meta-sub">${escapeHtml(data.ownerPublicDetails || 'Verified HoneyChain Beekeeper')}</div>
+              </div>
+            </div>`
+          : ''
+      }
       ${data.ownerPublicName ? `<div class="row"><span class="label">Honey Owner</span><span class="val">${escapeHtml(data.ownerPublicName)}</span></div>` : ''}
-      ${data.ownerPublicDetails ? `<div class="row"><span class="label">Producer Details</span><span class="val">${escapeHtml(data.ownerPublicDetails)}</span></div>` : ''}
       ${data.keeperName ? `<div class="row"><span class="label">Verified By Keeper</span><span class="val">${escapeHtml(data.keeperName)}</span></div>` : ''}
       ${data.boxNumber ? `<div class="row"><span class="label">Box Number</span><span class="val">${escapeHtml(data.boxNumber)}</span></div>` : ''}
       ${formattedQrDate ? `<div class="row"><span class="label">QR Generated</span><span class="val">${formattedQrDate}</span></div>` : ''}
+    </div>
+
+    <div class="card">
+      <div class="section-heading">IoT Monitoring &amp; Inspection Proof</div>
+      <div class="row">
+        <span class="label">Hive Monitoring</span>
+        <span class="val">${data.iotMonitored ? '<span class="iot-pill">Monitored with IoT</span>' : 'Apiary Managed'}</span>
+      </div>
+      ${data.hiveTemperature !== null ? `<div class="row"><span class="label">Maintained Temperature</span><span class="val">${escapeHtml(data.hiveTemperature.toFixed(1))} °C</span></div>` : ''}
+      <div class="row"><span class="label">Inspection Log</span><span class="val">${formattedInspectedDate ? `Completed (${formattedInspectedDate})` : 'Logged in Apiary'}</span></div>
+      ${formattedCleanedDate ? `<div class="row"><span class="label">Hive Cleaning</span><span class="val">${formattedCleanedDate}</span></div>` : ''}
+      ${data.lastInspectionNotes ? `<div class="row"><span class="label">Inspection Notes</span><span class="val">${escapeHtml(data.lastInspectionNotes)}</span></div>` : ''}
     </div>
 
     <div class="card">
@@ -430,11 +510,14 @@ export function renderPublicVerificationHtml(
       ${data.sourceHiveNames.length > 0 ? `<div class="row"><span class="label">Associated Hive</span><span class="val">${escapeHtml(data.sourceHiveNames.join(', '))}</span></div>` : ''}
       ${data.originApiary ? `<div class="row"><span class="label">Origin Apiary</span><span class="val">${escapeHtml(data.originApiary)}</span></div>` : ''}
       ${data.originLocation ? `<div class="row"><span class="label">Origin Region</span><span class="val">${escapeHtml(data.originLocation)}</span></div>` : ''}
-      ${data.hiveTemperature !== null ? `<div class="row"><span class="label">Recorded Hive Temp</span><span class="val">${escapeHtml(data.hiveTemperature.toFixed(1))} °C</span></div>` : ''}
       <div class="row"><span class="label">Status</span><span class="val">${escapeHtml(data.status)}</span></div>
     </div>
 
-    <a class="app-btn" href="honeychain://verify/${encodeURIComponent(data.batchCode)}">Open in HoneyChain App</a>
+    ${
+      data.ownerContactPhone
+        ? `<a class="app-btn" href="tel:${escapeHtml(data.ownerContactPhone)}">📞 Contact Owner</a>`
+        : ''
+    }
   </div>
 </body>
 </html>`;

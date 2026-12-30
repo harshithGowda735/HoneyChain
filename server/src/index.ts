@@ -215,8 +215,10 @@ app.post('/api/qr/generate', async (req: Request, res: Response, next: NextFunct
       boxPhotoUrl: body.boxPhotoUrl,
       keeperId: verifiedUid,
       keeperName: body.keeperName,
+      keeperPhotoUrl: body.keeperPhotoUrl,
       ownerPublicName: body.ownerPublicName,
       ownerPublicDetails: body.ownerPublicDetails,
+      ownerContactPhone: body.ownerContactPhone,
       publicBaseUrl,
     });
 

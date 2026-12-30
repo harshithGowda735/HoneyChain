@@ -47,6 +47,8 @@ export function AppNavigator() {
           const verifyIndex = parts.indexOf('verify');
           if (verifyIndex !== -1 && parts[verifyIndex + 1]) {
             code = parts[verifyIndex + 1];
+          } else if (parsed.hostname === 'verify' && parts[0]) {
+            code = parts[0];
           } else if (parts.length > 0 && parts[0].startsWith('HC-')) {
             code = parts[0];
           }

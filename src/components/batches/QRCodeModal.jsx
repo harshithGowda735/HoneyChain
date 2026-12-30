@@ -162,8 +162,10 @@ function QRCodeModalContent({
         boxPhotoMimeType: boxPhoto.mimeType || 'image/jpeg',
         boxPhotoUrl: !boxPhoto.base64 ? boxPhoto.uri : '',
         keeperName,
+        keeperPhotoUrl: userProfile?.photoUrl || '',
         ownerPublicName,
         ownerPublicDetails,
+        ownerContactPhone: userProfile?.phoneNumber || user?.phoneNumber || '',
       });
       setGeneratedRecord(saved);
       setStep('generated');
