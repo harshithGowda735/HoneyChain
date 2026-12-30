@@ -11,11 +11,12 @@ import { getHiveMaintenanceStatus } from '../../services/maintenanceService';
 export function HiveCard({ hive, onPress }) {
   if (!hive) return null;
 
-  const hasTemp = typeof hive.temperature === 'number';
-  const hasHumidity = typeof hive.humidity === 'number';
-  const hasWeight = typeof hive.weight === 'number';
+  const hasPairedSensor = Boolean(String(hive.sensorDeviceId || hive.deviceId || '').trim());
+  const hasTemp = hasPairedSensor && typeof hive.temperature === 'number';
+  const hasHumidity = hasPairedSensor && typeof hive.humidity === 'number';
+  const hasWeight = hasPairedSensor && typeof hive.weight === 'number';
 
-  const isTempCritical = hasTemp && (hive.temperature >= 38.0 || hive.temperature <= 29.0);
+  const isTempCritical = hasTemp && (hive.temperature >= 28.0 || hive.temperature <= 18.0);
   const maintenance = getHiveMaintenanceStatus(hive);
 
   return (

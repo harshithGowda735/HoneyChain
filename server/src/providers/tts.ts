@@ -50,12 +50,12 @@ export class GeminiTTSProvider implements ITTSProvider {
   private static readonly MAX_CACHE_ENTRIES = 64;
 
   private voiceMap: Record<string, string> = {
-    'kn-IN': 'Kore',
-    kn: 'Kore',
-    'hi-IN': 'Kore',
-    hi: 'Kore',
-    'en-IN': 'Kore',
-    en: 'Kore',
+    'kn-IN': 'Charon',
+    kn: 'Charon',
+    'hi-IN': 'Charon',
+    hi: 'Charon',
+    'en-IN': 'Charon',
+    en: 'Charon',
   };
 
   async synthesize(text: string, language: SupportedLanguage): Promise<TTSResult> {
@@ -174,16 +174,16 @@ export class EdgeTTSProvider implements ITTSProvider {
   private static readonly MAX_CACHE_ENTRIES = 64;
 
   private voiceMap: Record<string, string> = {
-    'kn-IN': 'kn-IN-SapnaNeural',
-    kn: 'kn-IN-SapnaNeural',
-    'hi-IN': 'hi-IN-SwaraNeural',
-    hi: 'hi-IN-SwaraNeural',
-    'en-IN': 'en-IN-NeerjaNeural',
-    en: 'en-IN-NeerjaNeural',
+    'kn-IN': 'kn-IN-GaganNeural',
+    kn: 'kn-IN-GaganNeural',
+    'hi-IN': 'hi-IN-MadhurNeural',
+    hi: 'hi-IN-MadhurNeural',
+    'en-IN': 'en-IN-PrabhatNeural',
+    en: 'en-IN-PrabhatNeural',
   };
 
   async synthesize(text: string, language: SupportedLanguage): Promise<TTSResult> {
-    const voice = this.voiceMap[language] || 'en-IN-NeerjaNeural';
+    const voice = this.voiceMap[language] || 'en-IN-PrabhatNeural';
     const spokenText = cleanTextForSpeech(text);
     if (!spokenText) {
       return {
@@ -288,20 +288,129 @@ export class EdgeTTSProvider implements ITTSProvider {
 }
 
 /**
+ * Sarvam AI Bulbul v3 TTS Provider (Primary Warm Indian Voice)
+ * Uses speaker 'shubh' by default for a warm, natural voice in Kannada, Hindi, and Indian English.
+ */
+export class SarvamTTSProvider implements ITTSProvider {
+  name = `Sarvam-TTS-${config.sarvamTtsModel}`;
+  private static ttsCache = new Map<string, string>();
+  private static readonly MAX_CACHE_ENTRIES = 64;
+
+  private mapLang(language: SupportedLanguage): string {
+    if (language.startsWith('kn')) return 'kn-IN';
+    if (language.startsWith('hi')) return 'hi-IN';
+    return 'en-IN';
+  }
+
+  async synthesize(text: string, language: SupportedLanguage): Promise<TTSResult> {
+    if (!config.sarvamApiKey) {
+      throw new Error('SARVAM_API_KEY not configured for Sarvam TTS.');
+    }
+
+    const spokenText = cleanTextForSpeech(text);
+    if (!spokenText) {
+      return {
+        audioBase64: '',
+        mimeType: 'audio/mpeg',
+        provider: this.name,
+        firstAudioMs: 0,
+        onDeviceFallback: true,
+      };
+    }
+
+    const targetLang = this.mapLang(language);
+    const speaker = config.sarvamTtsSpeaker || 'shubh';
+    const cacheKey = `${config.sarvamTtsModel}::${targetLang}::${speaker}::${spokenText}`;
+    const cached = SarvamTTSProvider.ttsCache.get(cacheKey);
+    if (cached) {
+      return {
+        audioBase64: cached,
+        mimeType: 'audio/mpeg',
+        provider: this.name,
+        firstAudioMs: 0,
+        onDeviceFallback: false,
+        isMock: false,
+      };
+    }
+
+    const t0 = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+
+    try {
+      const res = await fetch('https://api.sarvam.ai/text-to-speech', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-subscription-key': config.sarvamApiKey,
+        },
+        body: JSON.stringify({
+          text: spokenText,
+          target_language_code: targetLang,
+          model: config.sarvamTtsModel || 'bulbul:v3',
+          speaker,
+          pace: 1.0,
+          speech_sample_rate: 24000,
+          output_audio_codec: 'mp3',
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`Sarvam TTS HTTP ${res.status}: ${errBody.slice(0, 180)}`);
+      }
+
+      const data = (await res.json()) as any;
+      const audioBase64 = Array.isArray(data?.audios) ? String(data.audios[0] || '') : '';
+      if (!audioBase64) {
+        throw new Error('Sarvam TTS returned no audio.');
+      }
+
+      if (SarvamTTSProvider.ttsCache.size >= SarvamTTSProvider.MAX_CACHE_ENTRIES) {
+        const oldestKey = SarvamTTSProvider.ttsCache.keys().next().value;
+        if (oldestKey !== undefined) SarvamTTSProvider.ttsCache.delete(oldestKey);
+      }
+      SarvamTTSProvider.ttsCache.set(cacheKey, audioBase64);
+
+      return {
+        audioBase64,
+        mimeType: 'audio/mpeg',
+        provider: this.name,
+        firstAudioMs: Date.now() - t0,
+        onDeviceFallback: false,
+        isMock: false,
+      };
+    } catch (err: any) {
+      clearTimeout(timer);
+      throw err;
+    }
+  }
+}
+
+/**
  * Resilient TTS Provider:
- * - Default (TTS_PROVIDER=edge): Fast Edge TTS (~500ms MP3) -> Gemini TTS fallback -> on-device speech
- * - When TTS_PROVIDER=gemini: Gemini TTS -> Edge TTS fallback -> on-device speech
+ * - Default (TTS_PROVIDER=sarvam): Sarvam Bulbul v3 warm voice (shubh) -> Edge TTS warm male -> Gemini Charon -> on-device
+ * - When TTS_PROVIDER=edge: Edge TTS -> Sarvam TTS -> Gemini TTS -> on-device
+ * - When TTS_PROVIDER=gemini: Gemini TTS -> Sarvam TTS -> Edge TTS -> on-device
  */
 export class ResilientTTSProvider implements ITTSProvider {
   name = 'Resilient-TTS';
+  private sarvam = new SarvamTTSProvider();
   private gemini = new GeminiTTSProvider();
   private edge = new EdgeTTSProvider();
 
   constructor() {
-    this.name =
-      config.ttsProvider === 'gemini' && config.geminiApiKey
-        ? this.gemini.name
-        : this.edge.name;
+    if (config.ttsProvider === 'gemini' && config.geminiApiKey) {
+      this.name = this.gemini.name;
+    } else if (config.ttsProvider === 'edge') {
+      this.name = this.edge.name;
+    } else if (config.sarvamApiKey) {
+      this.name = this.sarvam.name;
+    } else {
+      this.name = this.edge.name;
+    }
   }
 
   async synthesize(text: string, language: SupportedLanguage): Promise<TTSResult> {
@@ -309,9 +418,16 @@ export class ResilientTTSProvider implements ITTSProvider {
       try {
         return await this.gemini.synthesize(text, language);
       } catch (err: any) {
-        console.warn(`[TTS] Gemini TTS failed (${err?.message || err}). Falling back to Edge TTS.`);
+        console.warn(`[TTS] Gemini TTS failed (${err?.message || err}). Falling back to Sarvam/Edge TTS.`);
       }
-      return this.edge.synthesize(text, language);
+    }
+
+    if (config.ttsProvider !== 'edge' && config.sarvamApiKey) {
+      try {
+        return await this.sarvam.synthesize(text, language);
+      } catch (err: any) {
+        console.warn(`[TTS] Sarvam TTS failed (${err?.message || err}). Falling back to Edge TTS.`);
+      }
     }
 
     const edgeRes = await this.edge.synthesize(text, language);
@@ -330,6 +446,11 @@ export class ResilientTTSProvider implements ITTSProvider {
   }
 }
 
+let cachedTTSProvider: ITTSProvider | null = null;
+
 export function createTTSProvider(): ITTSProvider {
-  return new ResilientTTSProvider();
+  if (!cachedTTSProvider) {
+    cachedTTSProvider = new ResilientTTSProvider();
+  }
+  return cachedTTSProvider;
 }

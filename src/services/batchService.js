@@ -33,20 +33,36 @@ const PUBLIC_BATCH_ALLOWLIST = [
   'hiveId',
   'status',
   'verified',
+  'verificationStatus',
+  'verificationError',
   'publishedAt',
   'verificationUrl',
+  'boxNumber',
+  'boxPhotoUrl',
+  'qrId',
+  'qrGeneratedAt',
+  'keeperName',
+  'ownerPublicName',
+  'ownerPublicDetails',
+  'provenanceDigest',
+  'boxes',
   'blockchainStatus',
   'blockchainAnchor',
 ];
 
-export function getPublicVerificationUrl(batchCode) {
+export function getPublicVerificationUrl(batchCode, qrId = '') {
   const normalized = String(batchCode || '').trim().toUpperCase();
+  const configured = (process.env.EXPO_PUBLIC_PUBLIC_VERIFY_BASE_URL || '').trim();
+  const isLocalDevUrl = /^https?:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(configured);
   const baseUrl = (
-    process.env.EXPO_PUBLIC_PUBLIC_VERIFY_BASE_URL ||
-    process.env.EXPO_PUBLIC_API_URL ||
-    'https://honeychain-production.up.railway.app'
+    configured && !isLocalDevUrl
+      ? configured
+      : 'https://honeychain-production.up.railway.app'
   ).replace(/\/+$/, '');
-  return `${baseUrl}/verify/${encodeURIComponent(normalized)}`;
+  const cleanQr = String(qrId || '').trim();
+  return cleanQr
+    ? `${baseUrl}/verify/${encodeURIComponent(normalized)}?qr=${encodeURIComponent(cleanQr)}`
+    : `${baseUrl}/verify/${encodeURIComponent(normalized)}`;
 }
 
 export function sanitizePublicBatchRecord(record) {
@@ -348,26 +364,101 @@ export async function deleteBatch(batchId, uid) {
   return { success: true, id: batchId };
 }
 
-export async function getPublicBatchVerification(batchCode) {
-  if (!batchCode) return null;
-
-  try {
-    const docRef = doc(db, PUBLIC_REGISTRY_COLLECTION, batchCode.trim().toUpperCase());
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      return sanitizePublicBatchRecord(snap.data());
-    }
-  } catch (err) {
-    console.log('[BatchService] Public verification fallback:', err?.message);
+export async function generateBatchQrTraceability(uid, batch, params) {
+  if (!uid || !batch) {
+    throw new Error('Authenticated user and batch are required.');
   }
 
-  // Fallback to public backend API when Firestore client cache/rules cannot read directly
+  const boxNumber = String(params?.boxNumber || '').trim().toUpperCase();
+  if (!boxNumber) {
+    throw new Error('Box number is required before generating a QR code.');
+  }
+  if (!params?.boxPhotoBase64 && !params?.boxPhotoUrl) {
+    throw new Error('A photograph of the honey box is required before generating a QR code.');
+  }
+
+  let idToken = '';
+  try {
+    if (auth.currentUser) {
+      idToken = await auth.currentUser.getIdToken();
+    }
+  } catch (_) {}
+
+  if (!idToken) {
+    throw new Error('Please sign in with an active internet connection to generate a verified QR code.');
+  }
+
+  const apiBase = (
+    process.env.EXPO_PUBLIC_API_URL ||
+    process.env.EXPO_PUBLIC_VOICE_BACKEND_URL ||
+    'https://honeychain-production.up.railway.app'
+  ).replace(/\/+$/, '');
+
+  const res = await fetch(`${apiBase}/api/qr/generate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      batchId: batch.id,
+      batchCode: batch.batchCode || batch.id,
+      hiveId: batch.hiveId,
+      boxNumber,
+      boxPhotoBase64: params.boxPhotoBase64 || '',
+      boxPhotoMimeType: params.boxPhotoMimeType || 'image/jpeg',
+      boxPhotoUrl: params.boxPhotoUrl || '',
+      keeperName: params.keeperName || '',
+      ownerPublicName: params.ownerPublicName || '',
+      ownerPublicDetails: params.ownerPublicDetails || '',
+    }),
+  });
+
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Failed to generate QR code (${res.status}).`);
+  }
+
+  const existingBoxes = Array.isArray(batch.boxes) ? batch.boxes : [];
+  const nextBoxes = [
+    data,
+    ...existingBoxes.filter((b) => b?.boxNumber !== data.boxNumber),
+  ];
+
+  await updateBatch(batch.id, uid, {
+    boxNumber: data.boxNumber,
+    boxPhotoUrl: data.boxPhotoUrl,
+    qrId: data.qrId,
+    qrGeneratedAt: data.qrGeneratedAt,
+    verificationUrl: data.verificationUrl,
+    qrPayload: data.verificationUrl,
+    keeperId: data.keeperId,
+    keeperName: data.keeperName,
+    ownerPublicName: data.ownerPublicName,
+    ownerPublicDetails: data.ownerPublicDetails,
+    provenanceDigest: data.provenanceDigest,
+    boxes: nextBoxes,
+  });
+
+  return data;
+}
+
+export async function getPublicBatchVerification(batchCode, qrId = '') {
+  if (!batchCode) return null;
+  const normalizedCode = batchCode.trim().toUpperCase();
+  const cleanQr = String(qrId || '').trim();
+
+  // 1. Prefer live backend verification endpoint (validates QR + provenance independently)
   try {
     const apiBase = (
       process.env.EXPO_PUBLIC_API_URL ||
       'https://honeychain-production.up.railway.app'
     ).replace(/\/+$/, '');
-    const res = await fetch(`${apiBase}/api/public/batches/${encodeURIComponent(batchCode.trim().toUpperCase())}`);
+    const querySuffix = cleanQr ? `?qr=${encodeURIComponent(cleanQr)}` : '';
+    const res = await fetch(
+      `${apiBase}/api/public/batches/${encodeURIComponent(normalizedCode)}${querySuffix}`
+    );
     if (res.ok) {
       const apiData = await res.json();
       if (apiData && apiData.found) {
@@ -375,6 +466,17 @@ export async function getPublicBatchVerification(batchCode) {
       }
     }
   } catch (_) {}
+
+  // 2. Fallback to Firestore public_batches when offline/unreachable (never sets verificationStatus='VERIFIED')
+  try {
+    const docRef = doc(db, PUBLIC_REGISTRY_COLLECTION, normalizedCode);
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      return sanitizePublicBatchRecord(snap.data());
+    }
+  } catch (err) {
+    console.log('[BatchService] Public verification fallback:', err?.message);
+  }
 
   return null;
 }
@@ -385,5 +487,6 @@ export default {
   createBatch,
   updateBatch,
   deleteBatch,
+  generateBatchQrTraceability,
   getPublicBatchVerification,
 };

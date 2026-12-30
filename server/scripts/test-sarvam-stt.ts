@@ -9,7 +9,7 @@ import {
 } from '../src/providers/sarvamStt';
 import { ResilientSTTProvider } from '../src/providers/stt';
 import { createTTSProvider } from '../src/providers/tts';
-import { processVoiceSupportTurn } from '../src/pipeline';
+import { processVoiceSupportTurn, needsHoneyChainDataLookup } from '../src/pipeline';
 
 function createSyntheticWav(durationSeconds: number, sampleRate = 8000): Buffer {
   const numSamples = Math.floor(durationSeconds * sampleRate);
@@ -68,7 +68,7 @@ async function runMockedSarvamTests() {
     assert.strictEqual(res.provider, 'Sarvam-Saaras-v4');
     assert.strictEqual(capturedForm!.get('model'), 'saaras:v4');
     assert.strictEqual(capturedForm!.get('mode'), 'transcribe');
-    assert.strictEqual(capturedForm!.get('language_code'), 'unknown');
+    assert.strictEqual(capturedForm!.get('language_code'), 'kn-IN');
   });
 
   await test('Hindi (hi-IN) transcription preserves Devanagari transcript', async () => {
@@ -246,7 +246,7 @@ async function runMockedSarvamTests() {
     }
   });
 
-  await test('Full pipeline (textQuery + RAG + LLM + TTS) works in offline mock mode', async () => {
+  await test('Full pipeline (textQuery + RAG + bounded context) works in offline mock mode', async () => {
     const prevAllowMock = config.allowMock;
     const prevGemini = config.geminiApiKey;
     try {
@@ -256,12 +256,43 @@ async function runMockedSarvamTests() {
         textQuery: 'How do I check moisture before harvesting honey?',
         language: 'en-IN',
         uid: 'test_user_isolation_1',
+        history: [{ user: 'Hello', assistant: 'Hi!', language: 'en-IN' }],
         skipTts: true,
       });
       assert.strictEqual(turn.success, true);
+      assert(turn.metrics.ragLatencyMs >= 0);
       assert.strictEqual(turn.transcript, 'How do I check moisture before harvesting honey?');
       assert(turn.answerText.length > 0);
-      assert(turn.metrics.totalLatencyMs >= 0);
+    } finally {
+      config.allowMock = prevAllowMock;
+      config.geminiApiKey = prevGemini;
+    }
+  });
+
+  await test('Intent gate skips data lookup for general questions and enables it for hive/batch questions', async () => {
+    assert.strictEqual(needsHoneyChainDataLookup('When should I harvest honey?'), false);
+    assert.strictEqual(needsHoneyChainDataLookup('ನಮಸ್ಕಾರ, ಹೇಗಿದ್ದೀರಿ?'), false);
+    assert.strictEqual(needsHoneyChainDataLookup('What is my hive temperature and weight?'), true);
+    assert.strictEqual(needsHoneyChainDataLookup('ನನ್ನ ಪೆಟ್ಟಿಗೆಯ ತೂಕ ಎಷ್ಟು?'), true);
+    assert.strictEqual(needsHoneyChainDataLookup('मेरे बक्से का तापमान कितना है?'), true);
+    assert.strictEqual(needsHoneyChainDataLookup('Show my batch status'), true);
+  });
+
+  await test('English conversation history does not override current Kannada input language', async () => {
+    const prevAllowMock = config.allowMock;
+    const prevGemini = config.geminiApiKey;
+    try {
+      config.allowMock = true;
+      config.geminiApiKey = '';
+      const turn = await processVoiceSupportTurn({
+        textQuery: 'ನನ್ನ ಪೆಟ್ಟಿಗೆಯ ತೂಕ ಎಷ್ಟು?',
+        language: 'en-IN',
+        uid: 'test_user_isolation_1',
+        history: [{ user: 'Hello', assistant: 'Welcome to HoneyChain.', language: 'en-IN' }],
+        skipTts: true,
+      });
+      assert.strictEqual(turn.language, 'kn-IN');
+      assert(/[\u0C80-\u0CFF]/.test(turn.answerText));
     } finally {
       config.allowMock = prevAllowMock;
       config.geminiApiKey = prevGemini;

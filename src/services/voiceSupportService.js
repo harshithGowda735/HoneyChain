@@ -72,7 +72,14 @@ async function fetchWithRetry(url, options = {}, timeoutMs = 12000, retries = 1)
     }
   }
 
-  throw new Error('Server not reachable. Please make sure the HoneyChain backend is running.');
+  if (lastError?.name === 'AbortError') {
+    throw new Error('Voice request timed out waiting for server response. Please try again.');
+  }
+  throw new Error(
+    lastError?.message && lastError.message !== 'Network request failed'
+      ? lastError.message
+      : 'Server not reachable. Please check your internet connection or HoneyChain backend.'
+  );
 }
 
 /**
@@ -84,7 +91,7 @@ async function fetchWithRetry(url, options = {}, timeoutMs = 12000, retries = 1)
  * @param {string} language - Language code ('kn-IN', 'hi-IN', 'en-IN')
  * @returns {Promise<object>} Voice turn response
  */
-export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
+export async function sendVoiceTurn(audioUri, language = 'kn-IN', history = []) {
   if (!audioUri) {
     throw new Error('No audio file provided to send.');
   }
@@ -105,7 +112,55 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
   const endpoint = `${BACKEND_URL}/api/voice-support/process`;
   console.log(`[VoiceSupportService] Submitting voice turn to: ${endpoint}`);
 
-  // 2. Read audio file to Base64 using expo-file-system/legacy
+  const filename = audioUri.split('/').pop() || 'recording.m4a';
+  const mimeType = filename.endsWith('.wav') ? 'audio/wav' : 'audio/m4a';
+
+  // 2. Prefer direct binary multipart/form-data on native (avoids +33% base64 bloat & encoding delay)
+  if (Platform.OS !== 'web') {
+    try {
+      const formData = new FormData();
+      formData.append('audio', {
+        uri: audioUri,
+        name: filename,
+        type: mimeType,
+      });
+      formData.append('language', language);
+      formData.append('history', JSON.stringify(Array.isArray(history) ? history.slice(-4) : []));
+      formData.append('skipTts', 'true');
+      if (idToken) formData.append('token', idToken);
+      if (clientUid) formData.append('clientUid', clientUid);
+
+      const t0 = Date.now();
+      const response = await fetchWithRetry(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
+          body: formData,
+        },
+        24000,
+        0
+      );
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Voice server responded with ${response.status}: ${errText}`);
+      }
+
+      const data = await response.json();
+      if (data && data.metrics) {
+        data.metrics.clientRoundTripMs = Date.now() - t0;
+      }
+      return data;
+    } catch (multipartErr) {
+      console.warn('[VoiceSupportService] Multipart upload fallback notice:', multipartErr?.message);
+    }
+  }
+
+  // 3. Base64 JSON fallback (Web or if native FormData URI upload failed)
   let base64Audio = '';
   const readStart = Date.now();
   try {
@@ -120,12 +175,8 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
   }
   const audioReadMs = Date.now() - readStart;
 
-  // 3. Post as JSON with generous timeout and NO duplicate retries for stateful turn
   if (base64Audio) {
-    const filename = audioUri.split('/').pop() || 'recording.m4a';
-    const mimeType = filename.endsWith('.wav') ? 'audio/wav' : 'audio/m4a';
     const t0 = Date.now();
-
     const response = await fetchWithRetry(
       endpoint,
       {
@@ -139,12 +190,13 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
           audioBase64: base64Audio,
           audioMimeType: mimeType,
           language,
+          history: Array.isArray(history) ? history.slice(-4) : [],
           token: idToken,
           clientUid,
           skipTts: true,
         }),
       },
-      28000,
+      24000,
       0
     );
 
@@ -161,40 +213,7 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
     return data;
   }
 
-  // 4. Fallback to multipart FormData with timeout & retry
-  const formData = new FormData();
-  const filename = audioUri.split('/').pop() || 'recording.m4a';
-  const fileType = filename.endsWith('.wav') ? 'audio/wav' : 'audio/m4a';
-
-  formData.append('audio', {
-    uri: audioUri,
-    name: filename,
-    type: fileType,
-  });
-  formData.append('language', language);
-  if (idToken) formData.append('token', idToken);
-  if (clientUid) formData.append('clientUid', clientUid);
-
-  const response = await fetchWithRetry(
-    endpoint,
-    {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-      },
-      body: formData,
-    },
-    14000,
-    1
-  );
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Voice server responded with ${response.status}: ${errText}`);
-  }
-
-  return await response.json();
+  throw new Error('Could not read recorded audio file for upload.');
 }
 
 /**
@@ -204,7 +223,7 @@ export async function sendVoiceTurn(audioUri, language = 'kn-IN') {
  * @param {string} language - Language code ('kn-IN', 'hi-IN', 'en-IN')
  * @returns {Promise<object>}
  */
-export async function sendTextTurn(textQuery, language = 'kn-IN') {
+export async function sendTextTurn(textQuery, language = 'kn-IN', history = []) {
   if (!textQuery || !textQuery.trim()) {
     throw new Error('Please enter a question to ask.');
   }
@@ -235,6 +254,7 @@ export async function sendTextTurn(textQuery, language = 'kn-IN') {
       body: JSON.stringify({
         textQuery,
         language,
+        history: Array.isArray(history) ? history.slice(-4) : [],
         token: idToken,
         clientUid,
         skipTts: true,

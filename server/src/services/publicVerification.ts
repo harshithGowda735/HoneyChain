@@ -2,9 +2,13 @@ import admin from 'firebase-admin';
 import { config } from '../config';
 import { getAdminFirestore } from './firebase';
 import { verifyBatchOnChain, VerifyBatchResult } from './blockchainAnchor';
+import { computeBatchProvenanceDigest } from './provenanceHash';
 
 export interface PublicBatchVerificationResponse {
   found: boolean;
+  verified: boolean;
+  verificationStatus: 'VERIFIED' | 'NOT VERIFIED';
+  batchId: string | null;
   batchCode: string;
   honeyType: string;
   harvestDate: string | null;
@@ -16,6 +20,13 @@ export interface PublicBatchVerificationResponse {
   hiveTemperature: number | null;
   hiveLastReadingAt: string | null;
   status: string;
+  boxNumber: string | null;
+  boxPhotoUrl: string | null;
+  qrId: string | null;
+  qrGeneratedAt: string | null;
+  keeperName: string | null;
+  ownerPublicName: string | null;
+  ownerPublicDetails: string | null;
   blockchainStatus: 'verified' | 'pending' | 'not_anchored' | 'verification_unavailable' | 'mismatch';
   txHash: string | null;
   networkName: string | null;
@@ -28,6 +39,7 @@ export interface PublicBatchVerificationResponse {
 }
 
 const PUBLIC_ALLOWLIST_KEYS = [
+  'batchId',
   'batchCode',
   'honeyType',
   'harvestDate',
@@ -40,6 +52,15 @@ const PUBLIC_ALLOWLIST_KEYS = [
   'apiaryName',
   'hiveId',
   'status',
+  'boxNumber',
+  'boxPhotoUrl',
+  'qrId',
+  'qrGeneratedAt',
+  'keeperName',
+  'ownerPublicName',
+  'ownerPublicDetails',
+  'provenanceDigest',
+  'boxes',
   'blockchainStatus',
   'blockchainAnchor',
 ] as const;
@@ -66,12 +87,14 @@ function toIsoString(val: any): string | null {
 export async function getPublicBatchVerificationData(
   rawBatchCode: string,
   firestoreInstance?: admin.firestore.Firestore,
-  chainVerifier: (input: any) => Promise<VerifyBatchResult> = verifyBatchOnChain
+  chainVerifier: (input: any) => Promise<VerifyBatchResult> = verifyBatchOnChain,
+  rawQrId?: string
 ): Promise<PublicBatchVerificationResponse | null> {
   const batchCode = String(rawBatchCode || '').trim().toUpperCase();
   if (!batchCode || !/^[A-Z0-9_-]{3,64}$/.test(batchCode)) {
     return null;
   }
+  const requestedQrId = String(rawQrId || '').trim();
 
   let db: admin.firestore.Firestore;
   if (firestoreInstance) {
@@ -84,9 +107,11 @@ export async function getPublicBatchVerificationData(
 
   // 1. Read public_batches/{batchCode} (or fallback to batches where batchCode == batchCode)
   let rawBatch: Record<string, any> | null = null;
+  let resolvedBatchId: string | null = null;
   const publicSnap = await db.collection('public_batches').doc(batchCode).get();
   if (publicSnap.exists) {
     rawBatch = sanitizePublicRecord(publicSnap.data());
+    resolvedBatchId = rawBatch?.batchId ? String(rawBatch.batchId) : null;
   } else {
     const privateSnap = await db
       .collection('batches')
@@ -94,6 +119,7 @@ export async function getPublicBatchVerificationData(
       .limit(1)
       .get();
     if (!privateSnap.empty) {
+      resolvedBatchId = privateSnap.docs[0].id;
       rawBatch = sanitizePublicRecord(privateSnap.docs[0].data());
     }
   }
@@ -102,14 +128,50 @@ export async function getPublicBatchVerificationData(
     return null;
   }
 
+  // 1b. If a QR identifier is provided, verify it against public_qr/{qrId} or batch box records
+  let matchedQrRecord: Record<string, any> | null = null;
+  let qrMismatchReason: string | null = null;
+
+  if (requestedQrId) {
+    if (!/^[A-Za-z0-9_-]{4,96}$/.test(requestedQrId)) {
+      qrMismatchReason = 'Invalid QR identifier format.';
+    } else {
+      try {
+        const qrSnap = await db.collection('public_qr').doc(requestedQrId).get();
+        if (qrSnap.exists) {
+          const qrData = sanitizePublicRecord(qrSnap.data());
+          if (qrData && String(qrData.batchCode || '').toUpperCase() === batchCode) {
+            matchedQrRecord = qrData;
+          } else {
+            qrMismatchReason = 'QR identifier does not belong to this honey batch.';
+          }
+        }
+      } catch (_) {}
+
+      if (!matchedQrRecord && !qrMismatchReason) {
+        const boxes = Array.isArray(rawBatch.boxes) ? rawBatch.boxes : [];
+        const matchedBox = boxes.find((b: any) => String(b?.qrId || '').trim() === requestedQrId);
+        if (matchedBox) {
+          matchedQrRecord = sanitizePublicRecord(matchedBox);
+        } else if (String(rawBatch.qrId || '').trim() === requestedQrId) {
+          matchedQrRecord = rawBatch;
+        } else {
+          qrMismatchReason = 'QR identifier was not found for this honey batch.';
+        }
+      }
+    }
+  }
+
+  const effectiveRecord = matchedQrRecord ? { ...rawBatch, ...matchedQrRecord } : rawBatch;
+
   // 2. Fetch non-PII hive telemetry summary (temperature + timestamp) if hiveId is present
   let hiveTemperature: number | null = null;
   let hiveLastReadingAt: string | null = null;
   let hiveNameFallback: string | null = null;
 
-  if (rawBatch.hiveId) {
+  if (effectiveRecord.hiveId) {
     try {
-      const hiveSnap = await db.collection('hives').doc(String(rawBatch.hiveId)).get();
+      const hiveSnap = await db.collection('hives').doc(String(effectiveRecord.hiveId)).get();
       if (hiveSnap.exists) {
         const hiveData = hiveSnap.data() || {};
         if (typeof hiveData.temperature === 'number' && Number.isFinite(hiveData.temperature)) {
@@ -121,20 +183,60 @@ export async function getPublicBatchVerificationData(
     } catch (_) {}
   }
 
-  // 3. Verify against on-chain HoneyChainProvenance contract
-  const chainResult = await chainVerifier({
+  // 3. Recompute canonical provenance digest and verify consistency independently of blockchain
+  const recomputedDigest = computeBatchProvenanceDigest({
     batchCode,
-    honeyType: rawBatch.honeyType || '',
-    harvestDate: rawBatch.harvestDate || '',
-    quantity: rawBatch.quantity ?? 0,
-    unit: rawBatch.unit || 'kg',
-    hiveId: rawBatch.hiveId || '',
-    originApiary: rawBatch.originApiary || rawBatch.apiaryName || '',
-    originLocation: rawBatch.originLocation || '',
+    honeyType: effectiveRecord.honeyType || '',
+    harvestDate: effectiveRecord.harvestDate || '',
+    quantity: effectiveRecord.quantity ?? 0,
+    unit: effectiveRecord.unit || 'kg',
+    hiveId: effectiveRecord.hiveId || '',
+    originApiary: effectiveRecord.originApiary || effectiveRecord.apiaryName || '',
+    originLocation: effectiveRecord.originLocation || '',
   });
 
-  const storedAnchor = rawBatch.blockchainAnchor || {};
-  const storedStatus = String(rawBatch.blockchainStatus || storedAnchor.status || 'not_anchored');
+  const storedDigest =
+    effectiveRecord.provenanceDigest ||
+    effectiveRecord.blockchainAnchor?.contentDigest ||
+    null;
+
+  const provenanceMatches = storedDigest ? storedDigest === recomputedDigest : true;
+  const hasRequiredTraceabilityFields = Boolean(
+    effectiveRecord.honeyType &&
+      effectiveRecord.harvestDate &&
+      typeof effectiveRecord.quantity === 'number' &&
+      effectiveRecord.quantity > 0
+  );
+
+  // Optional on-chain check (if configured/mocked in tests), never required for database verification
+  let chainResult: VerifyBatchResult = {
+    status: 'verification_unavailable',
+    verified: false,
+    batchCode,
+    recomputedDigest,
+    onChainDigest: null,
+    anchoredBy: null,
+    anchoredAt: null,
+    custodyStage: null,
+    chainId: null,
+    networkName: 'Registry',
+    contractAddress: null,
+  };
+  try {
+    chainResult = await chainVerifier({
+      batchCode,
+      honeyType: effectiveRecord.honeyType || '',
+      harvestDate: effectiveRecord.harvestDate || '',
+      quantity: effectiveRecord.quantity ?? 0,
+      unit: effectiveRecord.unit || 'kg',
+      hiveId: effectiveRecord.hiveId || '',
+      originApiary: effectiveRecord.originApiary || effectiveRecord.apiaryName || '',
+      originLocation: effectiveRecord.originLocation || '',
+    });
+  } catch (_) {}
+
+  const storedAnchor = effectiveRecord.blockchainAnchor || {};
+  const storedStatus = String(effectiveRecord.blockchainStatus || storedAnchor.status || 'not_anchored');
 
   let blockchainStatus: PublicBatchVerificationResponse['blockchainStatus'];
   if (chainResult.status === 'verified') {
@@ -147,36 +249,59 @@ export async function getPublicBatchVerificationData(
     blockchainStatus = storedStatus === 'pending' ? 'pending' : 'verification_unavailable';
   }
 
-  const sourceHives = Array.isArray(rawBatch.sourceHiveNames) && rawBatch.sourceHiveNames.length > 0
-    ? rawBatch.sourceHiveNames.map(String)
-    : rawBatch.hiveName
-    ? [String(rawBatch.hiveName)]
+  let verificationError: string | undefined;
+  if (qrMismatchReason) {
+    verificationError = qrMismatchReason;
+  } else if (!provenanceMatches || chainResult.status === 'mismatch') {
+    verificationError = 'Stored provenance record does not match the batch details.';
+  } else if (!hasRequiredTraceabilityFields) {
+    verificationError = 'Batch provenance record is incomplete.';
+  }
+
+  const isVerified = !verificationError;
+
+  const sourceHives = Array.isArray(effectiveRecord.sourceHiveNames) && effectiveRecord.sourceHiveNames.length > 0
+    ? effectiveRecord.sourceHiveNames.map(String)
+    : effectiveRecord.hiveName
+    ? [String(effectiveRecord.hiveName)]
     : hiveNameFallback
     ? [String(hiveNameFallback)]
     : [];
 
   return {
     found: true,
+    verified: isVerified,
+    verificationStatus: isVerified ? 'VERIFIED' : 'NOT VERIFIED',
+    batchId: resolvedBatchId || (effectiveRecord.batchId ? String(effectiveRecord.batchId) : null),
     batchCode,
-    honeyType: String(rawBatch.honeyType || 'Raw Honey'),
-    harvestDate: rawBatch.harvestDate ? String(rawBatch.harvestDate) : null,
-    quantity: typeof rawBatch.quantity === 'number' ? rawBatch.quantity : null,
-    unit: String(rawBatch.unit || 'kg'),
-    originApiary: rawBatch.originApiary || rawBatch.apiaryName || null,
-    originLocation: rawBatch.originLocation || null,
+    honeyType: String(effectiveRecord.honeyType || 'Raw Honey'),
+    harvestDate: effectiveRecord.harvestDate ? String(effectiveRecord.harvestDate) : null,
+    quantity: typeof effectiveRecord.quantity === 'number' ? effectiveRecord.quantity : null,
+    unit: String(effectiveRecord.unit || 'kg'),
+    originApiary: effectiveRecord.originApiary || effectiveRecord.apiaryName || null,
+    originLocation: effectiveRecord.originLocation || null,
     sourceHiveNames: sourceHives,
     hiveTemperature,
     hiveLastReadingAt,
-    status: String(rawBatch.status || 'Harvested'),
+    status: String(effectiveRecord.status || 'Harvested'),
+    boxNumber: effectiveRecord.boxNumber ? String(effectiveRecord.boxNumber) : null,
+    boxPhotoUrl: effectiveRecord.boxPhotoUrl ? String(effectiveRecord.boxPhotoUrl) : null,
+    qrId: effectiveRecord.qrId ? String(effectiveRecord.qrId) : null,
+    qrGeneratedAt: effectiveRecord.qrGeneratedAt ? String(effectiveRecord.qrGeneratedAt) : null,
+    keeperName: effectiveRecord.keeperName ? String(effectiveRecord.keeperName) : null,
+    ownerPublicName: effectiveRecord.ownerPublicName
+      ? String(effectiveRecord.ownerPublicName)
+      : effectiveRecord.originApiary || effectiveRecord.apiaryName || null,
+    ownerPublicDetails: effectiveRecord.ownerPublicDetails ? String(effectiveRecord.ownerPublicDetails) : null,
     blockchainStatus,
     txHash: storedAnchor.txHash || null,
     networkName: chainResult.networkName || storedAnchor.networkName || null,
     chainId: chainResult.chainId ?? storedAnchor.chainId ?? null,
     contractAddress: chainResult.contractAddress || storedAnchor.contractAddress || null,
-    contentDigest: chainResult.onChainDigest || chainResult.recomputedDigest || storedAnchor.contentDigest || null,
+    contentDigest: storedDigest || chainResult.recomputedDigest || null,
     anchoredAt: chainResult.anchoredAt || storedAnchor.anchoredAt || null,
     verifiedAt: new Date().toISOString(),
-    ...(chainResult.error ? { verificationError: chainResult.error } : {}),
+    ...(verificationError ? { verificationError } : {}),
   };
 }
 
@@ -221,40 +346,24 @@ export function renderPublicVerificationHtml(
 </html>`;
   }
 
-  const badgeMap: Record<PublicBatchVerificationResponse['blockchainStatus'], { label: string; bg: string; fg: string; note: string }> = {
-    verified: {
-      label: 'VERIFIED ON-CHAIN',
-      bg: '#E8F2EC',
-      fg: '#07583F',
-      note: 'Provenance SHA-256 hash matches the anchored blockchain record.',
-    },
-    pending: {
-      label: 'ANCHORING PENDING',
-      bg: '#FFF1C5',
-      fg: '#92400E',
-      note: 'Blockchain anchoring is currently in progress.',
-    },
-    not_anchored: {
-      label: 'NOT ANCHORED',
-      bg: '#F3F4F6',
-      fg: '#4B5563',
-      note: 'Batch is recorded in HoneyChain registry, with no on-chain anchor yet.',
-    },
-    verification_unavailable: {
-      label: 'VERIFICATION UNAVAILABLE',
-      bg: '#FEF3C7',
-      fg: '#92400E',
-      note: data.verificationError || 'Blockchain verification service cannot currently be reached.',
-    },
-    mismatch: {
-      label: 'INTEGRITY MISMATCH',
-      bg: '#FEE2E2',
-      fg: '#991B1B',
-      note: 'Warning: Batch provenance digest does not match the anchored record.',
-    },
-  };
+  const isVerified = Boolean(data.verified);
+  const badge = isVerified
+    ? {
+        label: 'VERIFIED',
+        bg: '#E8F2EC',
+        fg: '#07583F',
+        note: 'This honey batch record and its provenance information have been verified.',
+      }
+    : {
+        label: 'NOT VERIFIED',
+        bg: '#FEE2E2',
+        fg: '#991B1B',
+        note: data.verificationError || 'This batch record could not be verified.',
+      };
 
-  const badge = badgeMap[data.blockchainStatus];
+  const formattedQrDate = data.qrGeneratedAt
+    ? escapeHtml(new Date(data.qrGeneratedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }))
+    : null;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -269,14 +378,16 @@ export function renderPublicVerificationHtml(
     .brand-title { font-size: 20px; font-weight: 800; color: #493D32; }
     .brand-sub { font-size: 12px; color: #817565; }
     .card { background: #FFFEF8; border: 1.5px solid #EFE3C9; border-radius: 20px; padding: 22px; margin-bottom: 14px; box-shadow: 0 6px 20px rgba(73,61,50,0.06); }
-    .status-pill { display: inline-block; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: 0.4px; background: ${badge.bg}; color: ${badge.fg}; }
+    .status-pill { display: inline-block; padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: 0.5px; background: ${badge.bg}; color: ${badge.fg}; }
     .batch-code { font-size: 24px; font-weight: 800; margin: 10px 0 4px; color: #493D32; }
     .note { font-size: 13px; color: #817565; line-height: 1.45; margin: 4px 0 0; }
+    .photo-wrap { margin-top: 14px; border-radius: 14px; overflow: hidden; border: 1px solid #EFE3C9; background: #FAF3E3; }
+    .box-photo { width: 100%; max-height: 280px; object-fit: cover; display: block; }
+    .section-heading { font-size: 13px; font-weight: 800; color: #817565; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 6px; }
     .row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #EFE3C9; font-size: 14px; }
     .row:last-child { border-bottom: none; }
     .label { color: #817565; }
     .val { font-weight: 700; text-align: right; word-break: break-word; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
     .app-btn { display: block; text-align: center; background: #F5AC19; color: #493D32; font-weight: 800; text-decoration: none; padding: 14px; border-radius: 14px; margin-top: 8px; }
   </style>
 </head>
@@ -286,7 +397,7 @@ export function renderPublicVerificationHtml(
       <div style="font-size:28px;">🍯</div>
       <div>
         <div class="brand-title">HoneyChain</div>
-        <div class="brand-sub">Public Honey Traceability &amp; Provenance</div>
+        <div class="brand-sub">Public Honey Traceability &amp; Verification</div>
       </div>
     </div>
 
@@ -294,9 +405,25 @@ export function renderPublicVerificationHtml(
       <span class="status-pill">${escapeHtml(badge.label)}</span>
       <div class="batch-code">${escapeHtml(data.batchCode)}</div>
       <p class="note">${escapeHtml(badge.note)}</p>
+      ${
+        data.boxPhotoUrl
+          ? `<div class="photo-wrap"><img class="box-photo" src="${escapeHtml(data.boxPhotoUrl)}" alt="Honey Box ${escapeHtml(data.boxNumber || data.batchCode)}" onerror="this.parentElement.style.display='none'" /></div>`
+          : ''
+      }
     </div>
 
     <div class="card">
+      <div class="section-heading">Owner &amp; Keeper</div>
+      ${data.ownerPublicName ? `<div class="row"><span class="label">Honey Owner</span><span class="val">${escapeHtml(data.ownerPublicName)}</span></div>` : ''}
+      ${data.ownerPublicDetails ? `<div class="row"><span class="label">Producer Details</span><span class="val">${escapeHtml(data.ownerPublicDetails)}</span></div>` : ''}
+      ${data.keeperName ? `<div class="row"><span class="label">Verified By Keeper</span><span class="val">${escapeHtml(data.keeperName)}</span></div>` : ''}
+      ${data.boxNumber ? `<div class="row"><span class="label">Box Number</span><span class="val">${escapeHtml(data.boxNumber)}</span></div>` : ''}
+      ${formattedQrDate ? `<div class="row"><span class="label">QR Generated</span><span class="val">${formattedQrDate}</span></div>` : ''}
+    </div>
+
+    <div class="card">
+      <div class="section-heading">Harvest &amp; Apiary Provenance</div>
+      <div class="row"><span class="label">Batch ID</span><span class="val">${escapeHtml(data.batchId || data.batchCode)}</span></div>
       <div class="row"><span class="label">Floral / Honey Type</span><span class="val">${escapeHtml(data.honeyType)}</span></div>
       ${data.harvestDate ? `<div class="row"><span class="label">Harvest Date</span><span class="val">${escapeHtml(data.harvestDate)}</span></div>` : ''}
       ${data.quantity !== null ? `<div class="row"><span class="label">Batch Quantity</span><span class="val">${escapeHtml(data.quantity)} ${escapeHtml(data.unit)}</span></div>` : ''}
@@ -304,15 +431,7 @@ export function renderPublicVerificationHtml(
       ${data.originApiary ? `<div class="row"><span class="label">Origin Apiary</span><span class="val">${escapeHtml(data.originApiary)}</span></div>` : ''}
       ${data.originLocation ? `<div class="row"><span class="label">Origin Region</span><span class="val">${escapeHtml(data.originLocation)}</span></div>` : ''}
       ${data.hiveTemperature !== null ? `<div class="row"><span class="label">Recorded Hive Temp</span><span class="val">${escapeHtml(data.hiveTemperature.toFixed(1))} °C</span></div>` : ''}
-    </div>
-
-    <div class="card">
-      <div class="row"><span class="label">Network</span><span class="val">${escapeHtml(data.networkName || 'Off-Chain Registry')}</span></div>
-      ${data.txHash ? `<div class="row"><span class="label">Transaction Hash</span><span class="val mono">${escapeHtml(data.txHash)}</span></div>` : ''}
-      ${data.contentDigest ? `<div class="row"><span class="label">Provenance Hash</span><span class="val mono">${escapeHtml(data.contentDigest)}</span></div>` : ''}
-      ${data.contractAddress ? `<div class="row"><span class="label">Contract</span><span class="val mono">${escapeHtml(data.contractAddress)}</span></div>` : ''}
-      ${data.anchoredAt ? `<div class="row"><span class="label">Anchored At</span><span class="val">${escapeHtml(data.anchoredAt)}</span></div>` : ''}
-      <div class="row"><span class="label">Verified At</span><span class="val">${escapeHtml(data.verifiedAt)}</span></div>
+      <div class="row"><span class="label">Status</span><span class="val">${escapeHtml(data.status)}</span></div>
     </div>
 
     <a class="app-btn" href="honeychain://verify/${encodeURIComponent(data.batchCode)}">Open in HoneyChain App</a>

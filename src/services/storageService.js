@@ -72,7 +72,41 @@ export async function captureProfileImage() {
   };
 }
 
+export async function captureHoneyBoxPhoto() {
+  const { status } = await ImagePicker.requestCameraPermissionsAsync();
+  if (status !== 'granted') {
+    throw new Error('Camera permission is required to photograph the honey box.');
+  }
+
+  const result = await ImagePicker.launchCameraAsync({
+    mediaTypes: ['images'],
+    allowsEditing: true,
+    aspect: [4, 3],
+    quality: 0.45,
+    base64: true,
+  });
+
+  if (result.canceled || !result.assets || result.assets.length === 0) {
+    return null;
+  }
+
+  const asset = result.assets[0];
+  const mimeType = asset.mimeType || 'image/jpeg';
+  const base64 = asset.base64 || '';
+  const dataUri = base64 ? `data:${mimeType};base64,${base64}` : asset.uri;
+
+  return {
+    uri: asset.uri,
+    base64,
+    mimeType,
+    dataUri,
+    width: asset.width,
+    height: asset.height,
+  };
+}
+
 export default {
   pickProfileImage,
   captureProfileImage,
+  captureHoneyBoxPhoto,
 };

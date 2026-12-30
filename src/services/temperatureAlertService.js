@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createNotification } from './notificationService';
 import { sendPhoneNotification } from './deviceNotificationService';
+import { playEmergencyBuzzer } from './nativeAudioBridge';
 
 const TEMP_STATE_STORAGE_KEY_PREFIX = '@honeychain_temp_states_';
 
@@ -18,10 +19,10 @@ const TEMP_STATE_STORAGE_KEY_PREFIX = '@honeychain_temp_states_';
  * This 1.5°C–2.5°C hysteresis margin prevents flapping notifications caused by normal sensor jitter.
  */
 export const DEFAULT_TEMP_CONFIG = {
-  highThreshold: 38.0,
-  highRecoveryThreshold: 36.5,
-  lowThreshold: 29.0,
-  lowRecoveryThreshold: 31.5,
+  highThreshold: 28.0,
+  highRecoveryThreshold: 26.5,
+  lowThreshold: 18.0,
+  lowRecoveryThreshold: 20.0,
   staleReadingMaxHours: 24,
 };
 
@@ -266,13 +267,17 @@ export async function evaluateHivesTelemetry(uid, hives = [], customConfig = {})
       const created = await createNotification(uid, notifPayload);
       generatedNotifications.push(created);
 
-      // Trigger native phone notification (SMS / Ather-style notification banner)
+      // Trigger native phone notification (works in background / lock screen) + buzzer for critical alerts
       sendPhoneNotification({
         title: evaluation.severity === 'critical' ? `🚨 ${evaluation.title}` : `🔔 ${evaluation.title}`,
         body: notifPayload.message,
-        channelId: 'colony_alerts',
+        channelId: evaluation.severity === 'critical' ? 'emergency_buzzers' : 'colony_alerts',
         data: notifPayload.data,
       });
+
+      if (evaluation.severity === 'critical') {
+        playEmergencyBuzzer();
+      }
 
       // Record new state
       updatedStates[hive.id] = {

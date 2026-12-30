@@ -59,6 +59,7 @@ export function BatchesPage({
   const [scannerModalVisible, setScannerModalVisible] = useState(false);
   const [verifyModalVisible, setVerifyModalVisible] = useState(false);
   const [verifyCode, setVerifyCode] = useState('');
+  const [verifyQrId, setVerifyQrId] = useState('');
 
   // Form State
   const [selectedHiveId, setSelectedHiveId] = useState('');
@@ -357,7 +358,10 @@ export function BatchesPage({
                       iconName="qr-code"
                       variant="primary"
                       size="sm"
-                      onPress={() => setQrModalVisible(true)}
+                      onPress={() => {
+                        setDetailModalVisible(false);
+                        setQrModalVisible(true);
+                      }}
                       style={{ flex: 1 }}
                     />
                     <AppButton
@@ -366,7 +370,9 @@ export function BatchesPage({
                       variant="outline"
                       size="sm"
                       onPress={() => {
+                        setDetailModalVisible(false);
                         setVerifyCode(selectedBatch.batchCode || selectedBatch.id);
+                        setVerifyQrId(selectedBatch.qrId || '');
                         setVerifyModalVisible(true);
                       }}
                       style={{ flex: 1 }}
@@ -430,8 +436,9 @@ export function BatchesPage({
         visible={qrModalVisible}
         batch={selectedBatch}
         onClose={() => setQrModalVisible(false)}
-        onPreviewVerification={(code) => {
+        onPreviewVerification={(code, qrId = '') => {
           setVerifyCode(code);
+          setVerifyQrId(qrId);
           setVerifyModalVisible(true);
         }}
       />
@@ -451,10 +458,12 @@ export function BatchesPage({
       <PublicVerificationModal
         visible={verifyModalVisible}
         batchCode={verifyCode}
+        qrId={verifyQrId}
         fallbackBatch={selectedBatch}
         onClose={() => {
           setVerifyModalVisible(false);
           setVerifyCode('');
+          setVerifyQrId('');
         }}
         onScanAnother={() => {
           setVerifyModalVisible(false);

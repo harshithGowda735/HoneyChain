@@ -43,6 +43,22 @@ export async function initDeviceNotifications() {
     if (Platform.OS === 'android') {
       // Notification channels work in development/production builds, but throw NPE in Expo Go SDK 57+
       try {
+        await Notifications.setNotificationChannelAsync('emergency_buzzers', {
+          name: 'HoneyChain Emergency Buzzers',
+          description: 'Urgent high-temperature alarm alerts outside the app',
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 500, 150, 500, 150, 500],
+          lightColor: '#DC2626',
+          sound: 'default',
+          bypassDnd: true,
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility?.PUBLIC,
+          audioAttributes: Notifications.AndroidAudioUsage
+            ? {
+                usage: Notifications.AndroidAudioUsage.ALARM,
+              }
+            : undefined,
+        });
+
         await Notifications.setNotificationChannelAsync('colony_alerts', {
           name: 'HoneyChain Colony Alerts',
           description: 'Critical temperature warnings, recovery updates, and hive maintenance alerts',
@@ -93,6 +109,7 @@ export async function sendPhoneNotification({ title, body, channelId = 'colony_a
         body,
         data,
         sound: true,
+        vibrate: channelId === 'emergency_buzzers' ? [0, 500, 150, 500, 150, 500] : [0, 300, 200, 300],
         priority: Notifications.AndroidNotificationPriority.MAX,
         ...(Platform.OS === 'android' && channelsAvailable ? { channelId } : {}),
       },

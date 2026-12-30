@@ -563,7 +563,7 @@ async function runTests() {
     const htmlBody = await htmlRes.text();
     assert.strictEqual(htmlRes.status, 200);
     assert(htmlBody.includes('HC-2026-1001'));
-    assert(htmlBody.includes('VERIFIED ON-CHAIN'));
+    assert(htmlBody.includes('VERIFIED'));
     assert(htmlBody.includes('34.6 °C'));
 
     const missingHtml = renderPublicVerificationHtml('HC-MISSING', null);

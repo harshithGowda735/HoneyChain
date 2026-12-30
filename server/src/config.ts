@@ -32,9 +32,11 @@ const resolvedPaths = resolveKnowledgePath();
 export const config = {
   port: parseInt(process.env.PORT || '3001', 10),
   sttProvider: (process.env.STT_PROVIDER || 'sarvam').trim().toLowerCase(),
-  ttsProvider: (process.env.TTS_PROVIDER || 'edge').trim().toLowerCase(),
+  ttsProvider: (process.env.TTS_PROVIDER || 'sarvam').trim().toLowerCase(),
   sarvamApiKey: process.env.SARVAM_API_KEY || '',
   sarvamSttModel: process.env.SARVAM_STT_MODEL || 'saaras:v4',
+  sarvamTtsModel: process.env.SARVAM_TTS_MODEL || 'bulbul:v3',
+  sarvamTtsSpeaker: process.env.SARVAM_TTS_SPEAKER || 'shubh',
   sarvamSttTimeoutMs: parseInt(process.env.SARVAM_STT_TIMEOUT_MS || '15000', 10),
   groqApiKey: process.env.GROQ_API_KEY || '',
   geminiApiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',

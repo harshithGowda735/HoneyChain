@@ -18,6 +18,11 @@ import {
   getPublicBatchVerificationData,
   renderPublicVerificationHtml,
 } from './services/publicVerification';
+import {
+  generateQrTraceabilityRecord,
+  getPublicQrPhoto,
+  QrValidationError,
+} from './services/qrTraceability';
 import { authorizeBatchAnchor } from './services/batchAuthorization';
 import {
   validateDeviceApiKey,
@@ -112,11 +117,16 @@ app.get('/api/health', handleHealth);
 app.get('/api/public/batches/:batchCode', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const batchCode = String(req.params.batchCode || '').trim();
-    const loader = app.locals.getPublicBatchVerificationData || getPublicBatchVerificationData;
-    const data = await loader(batchCode);
+    const qrId = typeof req.query.qr === 'string' ? req.query.qr.trim() : undefined;
+    const loader = app.locals.getPublicBatchVerificationData;
+    const data = loader
+      ? await loader(batchCode, qrId)
+      : await getPublicBatchVerificationData(batchCode, undefined, undefined, qrId);
     if (!data) {
       res.status(404).json({
         found: false,
+        verified: false,
+        verificationStatus: 'NOT VERIFIED',
         error: `Honey batch '${batchCode}' not found.`,
       });
       return;
@@ -127,13 +137,98 @@ app.get('/api/public/batches/:batchCode', async (req: Request, res: Response, ne
   }
 });
 
+app.get('/api/public/qr/:qrId/photo', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const qrId = String(req.params.qrId || '').trim();
+    const photoLoader = app.locals.getPublicQrPhoto || getPublicQrPhoto;
+    const photo = await photoLoader(qrId);
+    if (!photo) {
+      res.status(404).json({ error: 'Box photograph not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', photo.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(photo.buffer);
+  } catch (err: any) {
+    next(err);
+  }
+});
+
 app.get('/verify/:batchId', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const batchId = String(req.params.batchId || '').trim();
-    const loader = app.locals.getPublicBatchVerificationData || getPublicBatchVerificationData;
-    const data = await loader(batchId);
+    const qrId = typeof req.query.qr === 'string' ? req.query.qr.trim() : undefined;
+    const loader = app.locals.getPublicBatchVerificationData;
+    const data = loader
+      ? await loader(batchId, qrId)
+      : await getPublicBatchVerificationData(batchId, undefined, undefined, qrId);
     res.status(data ? 200 : 404).type('html').send(renderPublicVerificationHtml(batchId, data));
   } catch (err: any) {
+    next(err);
+  }
+});
+
+// 1c. Authenticated Keeper QR Traceability Generation Endpoint
+app.post('/api/qr/generate', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.substring(7) : '';
+    const token = bearerToken || (req.body?.token as string) || '';
+
+    if (!token) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required to generate a traceability QR code.',
+      });
+      return;
+    }
+
+    let verifiedUid = '';
+    try {
+      const tokenVerifier = app.locals.verifyAuthToken || verifyAuthToken;
+      const verified = await tokenVerifier(token);
+      verifiedUid = verified.uid;
+    } catch (authErr: any) {
+      res.status(401).json({
+        success: false,
+        error: `Invalid authentication token: ${authErr?.message || 'unauthorized'}`,
+      });
+      return;
+    }
+
+    const body = req.body || {};
+    const requestBaseUrl = `${req.protocol}://${req.get('host')}`;
+    const publicBaseUrl =
+      process.env.PUBLIC_VERIFY_BASE_URL ||
+      (req.get('host') && !req.get('host')?.includes('localhost') && !req.get('host')?.includes('127.0.0.1')
+        ? requestBaseUrl
+        : 'https://honeychain-production.up.railway.app');
+
+    const generator = app.locals.generateQrTraceabilityRecord || generateQrTraceabilityRecord;
+    const result = await generator({
+      batchId: body.batchId,
+      batchCode: body.batchCode,
+      hiveId: body.hiveId,
+      boxNumber: body.boxNumber,
+      boxPhotoBase64: body.boxPhotoBase64,
+      boxPhotoMimeType: body.boxPhotoMimeType,
+      boxPhotoUrl: body.boxPhotoUrl,
+      keeperId: verifiedUid,
+      keeperName: body.keeperName,
+      ownerPublicName: body.ownerPublicName,
+      ownerPublicDetails: body.ownerPublicDetails,
+      publicBaseUrl,
+    });
+
+    res.status(201).json(result);
+  } catch (err: any) {
+    if (err instanceof QrValidationError) {
+      res.status(err.statusCode).json({
+        success: false,
+        error: err.message,
+      });
+      return;
+    }
     next(err);
   }
 });
@@ -184,6 +279,15 @@ app.post(
       const language = (req.body.language || 'en-IN') as SupportedLanguage;
       const textQuery = req.body.textQuery ? String(req.body.textQuery) : undefined;
       const skipTts = req.body.skipTts === true || req.body.skipTts === 'true';
+      let history: any[] | undefined;
+      if (Array.isArray(req.body.history)) {
+        history = req.body.history.slice(-4);
+      } else if (typeof req.body.history === 'string' && req.body.history.trim().startsWith('[')) {
+        try {
+          const parsedHist = JSON.parse(req.body.history);
+          if (Array.isArray(parsedHist)) history = parsedHist.slice(-4);
+        } catch (_) {}
+      }
       const file = req.file;
 
       let audioBuffer = file ? file.buffer : undefined;
@@ -209,6 +313,7 @@ app.post(
         uid,
         idToken: verifiedToken,
         textQuery,
+        history,
         skipTts,
       });
 

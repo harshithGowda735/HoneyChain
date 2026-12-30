@@ -268,10 +268,11 @@ export class SarvamSTTProvider {
     languageHint?: SupportedLanguage,
     explicitMode?: 'transcribe' | 'codemix'
   ): Promise<STTResult> {
-    // Always let Sarvam saaras:v4 auto-detect the actual spoken language ('unknown')
-    // so replies match whatever language the user spoke, using languageHint only as fallback.
-    const sarvamLang = 'unknown';
-    const mode: 'transcribe' | 'codemix' = explicitMode || 'transcribe';
+    const hintBcp = mapLanguageToSarvamBcp47(languageHint);
+    const sarvamLang = hintBcp === 'kn-IN' || hintBcp === 'hi-IN' ? hintBcp : 'unknown';
+    // Use 'transcribe' for explicit same-language input and 'codemix' for auto/mixed input; never 'translate'
+    const mode: 'transcribe' | 'codemix' =
+      explicitMode || (sarvamLang === 'unknown' ? 'codemix' : 'transcribe');
 
     const formData = new FormData();
     const audioBlob = new Blob([new Uint8Array(audioBuffer)], { type: mime });
@@ -283,6 +284,7 @@ export class SarvamSTTProvider {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const apiStart = Date.now();
 
     try {
       const response = await this.fetchImpl(SARVAM_STT_ENDPOINT, {
@@ -293,6 +295,7 @@ export class SarvamSTTProvider {
         body: formData,
         signal: controller.signal,
       });
+      const sarvamApiMs = Date.now() - apiStart;
 
       if (response.status === 401 || response.status === 403) {
         throw new SarvamAuthError(response.status);
@@ -311,15 +314,32 @@ export class SarvamSTTProvider {
 
       const payload: any = await response.json();
       const rawTranscript = typeof payload?.transcript === 'string' ? payload.transcript.trim() : '';
-      const detectedLang = mapSarvamBcp47ToSupported(payload?.language_code, languageHint);
+      const rawCode = payload?.language_code ? String(payload.language_code).trim() : '';
       const confidence =
         typeof payload?.language_probability === 'number' ? payload.language_probability : undefined;
+      const detectedLang = mapSarvamBcp47ToSupported(rawCode, languageHint);
+      const languageUncertain =
+        !rawCode || (typeof confidence === 'number' && confidence < 0.45);
+      const hasKannada = /[\u0C80-\u0CFF]/.test(rawTranscript);
+      const hasHindi = /[\u0900-\u097F]/.test(rawTranscript);
+      const hasLatin = /[A-Za-z]{2,}/.test(rawTranscript);
+      const isCodeMixed = (hasKannada || hasHindi) && hasLatin;
+
+      console.log(
+        `[STT Metrics] provider=${this.name} model=${this.model} mode=${mode} bytes=${audioBuffer.length} sarvamApiMs=${sarvamApiMs}ms detected=${detectedLang} conf=${confidence ?? 'n/a'}`
+      );
 
       return {
         text: rawTranscript || '[unintelligible]',
         language: detectedLang,
         confidence,
+        languageUncertain,
+        isCodeMixed,
         provider: this.name,
+        model: this.model,
+        mode,
+        audioBytes: audioBuffer.length,
+        sarvamApiMs,
         isMock: false,
       };
     } catch (err: any) {

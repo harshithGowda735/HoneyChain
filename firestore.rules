@@ -96,6 +96,17 @@ service cloud.firestore {
         isBatchOwner(resource.data.batchId);
     }
 
+    // 5. Public QR Traceability Records (written by backend Admin SDK)
+    match /public_qr/{qrId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // 6. Box Photograph Blobs (served publicly via backend /api/public/qr/:qrId/photo)
+    match /public_qr_photos/{qrId} {
+      allow read, write: if false;
+    }
+
     // Deny all other unmatched paths
     match /{document=**} {
       allow read, write: if false;
