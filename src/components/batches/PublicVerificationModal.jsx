@@ -8,13 +8,13 @@ import {
   ScrollView,
   ActivityIndicator,
   Platform,
+  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../../constants/colors';
 import { spacing, borderRadius, typography } from '../../constants/layout';
 import AppButton from '../common/AppButton';
 import { getPublicBatchVerification } from '../../services/batchService';
-import { verifyBatchProvenance, VERIFICATION_STATES } from '../../services/blockchainService';
 import { formatDate } from '../../utils/formatDate';
 import { useLanguage } from '../../context/LanguageContext';
 import { HoneyJarIllustration } from '../illustrations/HoneyJarIllustration';
@@ -22,6 +22,7 @@ import { HoneyJarIllustration } from '../illustrations/HoneyJarIllustration';
 export function PublicVerificationModal({
   visible,
   batchCode,
+  qrId = '',
   fallbackBatch = null,
   onClose,
   onScanAnother,
@@ -30,7 +31,6 @@ export function PublicVerificationModal({
   const { t } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [verifiedBatch, setVerifiedBatch] = useState(null);
-  const [chainVerification, setChainVerification] = useState(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -41,17 +41,20 @@ export function PublicVerificationModal({
     let isMounted = true;
     const fetchVerification = async () => {
       setVerifiedBatch(null);
-      setChainVerification(null);
       setLoading(true);
       setError(null);
 
       try {
-        const publicData = await getPublicBatchVerification(batchCode);
+        const publicData = await getPublicBatchVerification(batchCode, qrId);
         let resolvedBatch = null;
         if (publicData) {
           resolvedBatch = publicData;
-        } else if (fallbackBatch && (fallbackBatch.batchCode === batchCode || fallbackBatch.id === batchCode)) {
+        } else if (
+          fallbackBatch &&
+          (fallbackBatch.batchCode === batchCode || fallbackBatch.id === batchCode)
+        ) {
           resolvedBatch = {
+            batchId: fallbackBatch.id || '',
             batchCode: fallbackBatch.batchCode || batchCode,
             honeyType: fallbackBatch.honeyType || 'Raw Honey',
             harvestDate: fallbackBatch.harvestDate,
@@ -62,32 +65,32 @@ export function PublicVerificationModal({
             originLocation: fallbackBatch.originLocation || '',
             sourceHiveNames: fallbackBatch.sourceHiveNames || [fallbackBatch.hiveName || 'Registered Colony'],
             status: fallbackBatch.status || 'Harvested',
-            verified: true,
-            blockchainStatus: fallbackBatch.blockchainStatus || 'not_anchored',
-            blockchainAnchor: fallbackBatch.blockchainAnchor || null,
+            boxNumber: fallbackBatch.boxNumber || null,
+            boxPhotoUrl: fallbackBatch.boxPhotoUrl || null,
+            qrId: fallbackBatch.qrId || null,
+            qrGeneratedAt: fallbackBatch.qrGeneratedAt || null,
+            keeperName: fallbackBatch.keeperName || null,
+            ownerPublicName: fallbackBatch.ownerPublicName || null,
+            ownerPublicDetails: fallbackBatch.ownerPublicDetails || null,
+            verified: false,
+            verificationStatus: 'NOT VERIFIED',
+            verificationError: 'Unable to validate batch record against the verification server.',
           };
         }
 
-        if (resolvedBatch) {
-          const chainRes = await verifyBatchProvenance(resolvedBatch);
-          if (isMounted) {
-            setVerifiedBatch(resolvedBatch);
-            setChainVerification(chainRes);
-            if (onVerified && chainRes?.status !== VERIFICATION_STATES.MISMATCH) {
-              onVerified(resolvedBatch.batchCode || batchCode, chainRes?.status || 'checked');
-            }
+        if (isMounted) {
+          setVerifiedBatch(resolvedBatch);
+          if (
+            onVerified &&
+            resolvedBatch?.verified === true &&
+            resolvedBatch?.verificationStatus === 'VERIFIED'
+          ) {
+            onVerified(resolvedBatch.batchCode || batchCode, 'verified');
           }
-        } else if (isMounted) {
-          setVerifiedBatch(null);
-          setChainVerification(null);
         }
       } catch (err) {
         if (isMounted) {
-          if (fallbackBatch) {
-            setVerifiedBatch(fallbackBatch);
-          } else {
-            setError(err?.message || 'Unable to load certificate.');
-          }
+          setError(err?.message || 'Unable to load certificate.');
         }
       } finally {
         if (isMounted) setLoading(false);
@@ -98,88 +101,29 @@ export function PublicVerificationModal({
     return () => {
       isMounted = false;
     };
-  }, [visible, batchCode, fallbackBatch, onVerified]);
+  }, [visible, batchCode, qrId, fallbackBatch, onVerified]);
 
-  const [verifyingChain, setVerifyingChain] = useState(false);
+  const isVerified =
+    verifiedBatch?.verified === true &&
+    verifiedBatch?.verificationStatus === 'VERIFIED';
 
-  const handleVerifyIntegrity = async () => {
-    if (!verifiedBatch) return;
-    setVerifyingChain(true);
-    try {
-      const chainRes = await verifyBatchProvenance(verifiedBatch);
-      setChainVerification(chainRes);
-      if (onVerified && chainRes?.status !== VERIFICATION_STATES.MISMATCH) {
-        onVerified(verifiedBatch.batchCode || batchCode, chainRes?.status || 'checked');
-      }
-    } finally {
-      setVerifyingChain(false);
-    }
-  };
-
-  const statusInfo = (() => {
-    const chainStatus = chainVerification?.status;
-    const storedStatus = verifiedBatch?.blockchainStatus || verifiedBatch?.blockchainAnchor?.status;
-
-    if (chainStatus === VERIFICATION_STATES.VERIFIED) {
-      return {
-        label: 'Verified On-Chain',
+  const statusInfo = isVerified
+    ? {
+        label: 'Verified',
+        description: 'Batch record, box traceability, and provenance hash are verified.',
         icon: 'shield-checkmark',
         bg: colors.status.healthy.bg,
         fg: colors.status.healthy.text,
-      };
-    }
-    if (chainStatus === VERIFICATION_STATES.MISMATCH || storedStatus === 'mismatch') {
-      return {
-        label: 'Integrity Mismatch',
-        icon: 'warning',
+      }
+    : {
+        label: 'Not Verified',
+        description:
+          verifiedBatch?.verificationError ||
+          'This batch could not be verified against the stored registry record.',
+        icon: 'alert-circle-outline',
         bg: colors.status.critical.bg,
         fg: colors.status.critical.text,
       };
-    }
-    if (storedStatus === 'pending') {
-      return {
-        label: 'Anchoring Pending',
-        icon: 'time-outline',
-        bg: colors.surfaceSecondary,
-        fg: colors.primaryDark,
-      };
-    }
-    if (storedStatus === 'failed') {
-      return {
-        label: 'Anchoring Failed',
-        icon: 'close-circle-outline',
-        bg: colors.status.critical.bg,
-        fg: colors.status.critical.text,
-      };
-    }
-    if (chainStatus === VERIFICATION_STATES.ANCHOR_NOT_FOUND || storedStatus === 'not_anchored') {
-      return {
-        label: 'Not Anchored',
-        icon: 'document-text-outline',
-        bg: '#F3F4F6',
-        fg: colors.textSecondary,
-      };
-    }
-    return {
-      label: 'Verification Unavailable',
-      icon: 'cloud-offline-outline',
-      bg: colors.surfaceSecondary,
-      fg: colors.primaryDark,
-    };
-  })();
-
-  const anchorMeta = verifiedBatch?.blockchainAnchor || {};
-  const txHash = chainVerification?.txHash || anchorMeta.txHash || null;
-  const provenanceHash =
-    chainVerification?.onChainDigest ||
-    chainVerification?.recomputedDigest ||
-    anchorMeta.contentDigest ||
-    null;
-  const networkLabel =
-    chainVerification?.networkName ||
-    anchorMeta.networkName ||
-    (chainVerification?.chainId ? `EVM Chain ${chainVerification.chainId}` : 'Not configured');
-  const anchoredAt = chainVerification?.anchoredAt || anchorMeta.anchoredAt || null;
 
   return (
     <Modal
@@ -208,9 +152,18 @@ export function PublicVerificationModal({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollBody}
           >
-            {/* Clean Hero */}
+            {/* Hero */}
             <View style={styles.hero}>
-              <HoneyJarIllustration size={84} />
+              {verifiedBatch.boxPhotoUrl ? (
+                <Image
+                  source={{ uri: verifiedBatch.boxPhotoUrl }}
+                  style={styles.heroPhoto}
+                  resizeMode="cover"
+                />
+              ) : (
+                <HoneyJarIllustration size={84} />
+              )}
+
               <View style={[styles.statusPill, { backgroundColor: statusInfo.bg }]}>
                 <Ionicons name={statusInfo.icon} size={14} color={statusInfo.fg} />
                 <Text style={[styles.statusPillText, { color: statusInfo.fg }]}>
@@ -219,9 +172,53 @@ export function PublicVerificationModal({
               </View>
               <Text style={styles.batchTitle}>{verifiedBatch.batchCode}</Text>
               <Text style={styles.honeySubtitle}>{verifiedBatch.honeyType || 'Raw Honey'}</Text>
+              <Text style={styles.statusDescription}>{statusInfo.description}</Text>
             </View>
 
-            {/* Clean Batch Details */}
+            {/* Owner & Box Traceability */}
+            {(verifiedBatch.ownerPublicName ||
+              verifiedBatch.keeperName ||
+              verifiedBatch.boxNumber ||
+              verifiedBatch.qrGeneratedAt) ? (
+              <View style={styles.detailsCard}>
+                {verifiedBatch.ownerPublicName ? (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Honey Owner</Text>
+                    <Text style={styles.detailValue}>{verifiedBatch.ownerPublicName}</Text>
+                  </View>
+                ) : null}
+
+                {verifiedBatch.ownerPublicDetails ? (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Producer</Text>
+                    <Text style={styles.detailValue}>{verifiedBatch.ownerPublicDetails}</Text>
+                  </View>
+                ) : null}
+
+                {verifiedBatch.keeperName ? (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Keeper</Text>
+                    <Text style={styles.detailValue}>{verifiedBatch.keeperName}</Text>
+                  </View>
+                ) : null}
+
+                {verifiedBatch.boxNumber ? (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Box Number</Text>
+                    <Text style={styles.detailValue}>{verifiedBatch.boxNumber}</Text>
+                  </View>
+                ) : null}
+
+                {verifiedBatch.qrGeneratedAt ? (
+                  <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
+                    <Text style={styles.detailLabel}>QR Generated</Text>
+                    <Text style={styles.detailValue}>{formatDate(verifiedBatch.qrGeneratedAt)}</Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
+            {/* Harvest & Apiary Details */}
             <View style={styles.detailsCard}>
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Harvest Date</Text>
@@ -234,6 +231,13 @@ export function PublicVerificationModal({
                   {verifiedBatch.quantity} {verifiedBatch.unit || 'kg'}
                 </Text>
               </View>
+
+              {verifiedBatch.sourceHiveNames?.length > 0 ? (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Source Hive</Text>
+                  <Text style={styles.detailValue}>{verifiedBatch.sourceHiveNames.join(', ')}</Text>
+                </View>
+              ) : null}
 
               {verifiedBatch.originApiary ? (
                 <View style={styles.detailRow}>
@@ -253,66 +257,6 @@ export function PublicVerificationModal({
                 <Text style={styles.detailLabel}>Status</Text>
                 <Text style={styles.detailValue}>{verifiedBatch.status || 'Harvested'}</Text>
               </View>
-            </View>
-
-            {/* Blockchain Verification Section */}
-            <View style={styles.detailsCard}>
-              <Text style={styles.sectionTitle}>Blockchain Verification</Text>
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Anchoring Status</Text>
-                <Text style={[styles.detailValue, { color: statusInfo.fg }]}>
-                  {statusInfo.label}
-                </Text>
-              </View>
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Provenance Hash</Text>
-                <Text style={styles.detailMono} numberOfLines={1} ellipsizeMode="middle">
-                  {provenanceHash || 'Unavailable'}
-                </Text>
-              </View>
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Network</Text>
-                <Text style={styles.detailValue}>
-                  {networkLabel}
-                  {chainVerification?.chainId ? ` (${chainVerification.chainId})` : ''}
-                </Text>
-              </View>
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Transaction Hash</Text>
-                <Text style={styles.detailMono} numberOfLines={1} ellipsizeMode="middle">
-                  {txHash || 'Not anchored yet'}
-                </Text>
-              </View>
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Anchor Timestamp</Text>
-                <Text style={styles.detailValue}>
-                  {anchoredAt ? formatDate(anchoredAt) : '—'}
-                </Text>
-              </View>
-
-              <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.detailLabel}>Verification Result</Text>
-                <Text style={[styles.detailValue, { color: statusInfo.fg }]}>
-                  {chainVerification?.verified
-                    ? 'Hash Match Confirmed'
-                    : chainVerification?.error || statusInfo.label}
-                </Text>
-              </View>
-
-              <AppButton
-                title="Verify Integrity"
-                iconName="shield-checkmark-outline"
-                variant="outline"
-                size="md"
-                loading={verifyingChain}
-                onPress={handleVerifyIntegrity}
-                style={{ marginTop: spacing.sm, marginBottom: spacing.xs }}
-              />
             </View>
 
             <View style={styles.actions}>
@@ -424,6 +368,14 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.lg,
     gap: spacing.xs,
   },
+  heroPhoto: {
+    width: '100%',
+    height: 190,
+    borderRadius: borderRadius.xl,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+  },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -448,12 +400,20 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontWeight: typography.weight.medium,
   },
+  statusDescription: {
+    fontSize: typography.size.xs,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.md,
+    lineHeight: 18,
+  },
   detailsCard: {
     backgroundColor: colors.surface,
     borderRadius: borderRadius.xl,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
-    marginVertical: spacing.md,
+    marginVertical: spacing.sm,
   },
   detailRow: {
     flexDirection: 'row',
@@ -474,20 +434,6 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     textAlign: 'right',
     flex: 1,
-  },
-  detailMono: {
-    fontSize: typography.size.xs,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    color: colors.primaryDark,
-    flex: 1,
-    textAlign: 'right',
-  },
-  sectionTitle: {
-    fontSize: typography.size.sm,
-    fontWeight: typography.weight.bold,
-    color: colors.textPrimary,
-    paddingTop: spacing.xs,
-    paddingBottom: spacing.xs,
   },
   actions: {
     flexDirection: 'row',

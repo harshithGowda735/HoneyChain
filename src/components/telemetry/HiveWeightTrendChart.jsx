@@ -158,10 +158,26 @@ export function HiveWeightTrendChart({
       return { x, y, ...r };
     });
 
-    const d = coords.reduce((acc, pt, idx) => {
-      return idx === 0 ? `M ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}` : `${acc} L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`;
-    }, '');
+    // Smooth natural cubic-bezier spline (Catmull-Rom style) instead of jagged segments
+    const buildSmoothPath = (pts) => {
+      if (pts.length === 0) return '';
+      if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+      let path = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[Math.max(0, i - 1)];
+        const p1 = pts[i];
+        const p2 = pts[i + 1];
+        const p3 = pts[Math.min(pts.length - 1, i + 2)];
+        const cp1x = p1.x + (p2.x - p0.x) / 6;
+        const cp1y = p1.y + (p2.y - p0.y) / 6;
+        const cp2x = p2.x - (p3.x - p1.x) / 6;
+        const cp2y = p2.y - (p3.y - p1.y) / 6;
+        path += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+      }
+      return path;
+    };
 
+    const d = buildSmoothPath(coords);
     const lastX = coords[coords.length - 1].x.toFixed(1);
     const firstX = coords[0].x.toFixed(1);
     const bottomY = (paddingTop + innerHeight).toFixed(1);
@@ -174,16 +190,16 @@ export function HiveWeightTrendChart({
 
   return (
     <View style={[styles.container, compact && styles.containerCompact]}>
-      {/* 1. Scale Ticker Header */}
+      {/* 1. Clean Scale Weight Header */}
       <View style={styles.headerRow}>
         <View style={{ flex: 1 }}>
           <View style={styles.tickerRow}>
-            <Text style={styles.tickerBadge}>SCALE • {hiveName.toUpperCase()}</Text>
+            <Text style={styles.tickerBadge}>Weight History</Text>
           </View>
           <View style={styles.priceRow}>
             <Text style={styles.latestPriceText}>
               {marketAnalysis.latestWeight !== undefined
-                ? `${marketAnalysis.latestWeight.toFixed(2)}`
+                ? `${marketAnalysis.latestWeight.toFixed(1)}`
                 : '--'}
             </Text>
             <Text style={styles.priceUnit}>kg</Text>
@@ -196,15 +212,13 @@ export function HiveWeightTrendChart({
                 ]}
               >
                 <Ionicons
-                  name={marketAnalysis.isBullish ? 'arrow-up' : 'arrow-down'}
+                  name={marketAnalysis.isBullish ? 'trending-up' : 'trending-down'}
                   size={12}
                   color={chartColor}
                 />
                 <Text style={[styles.marketPillText, { color: chartColor }]}>
                   {marketAnalysis.isBullish ? '+' : ''}
-                  {marketAnalysis.deltaKg.toFixed(2)} kg (
-                  {marketAnalysis.isBullish ? '+' : ''}
-                  {marketAnalysis.percentChange.toFixed(1)}%)
+                  {marketAnalysis.deltaKg.toFixed(1)} kg
                 </Text>
               </View>
             )}
@@ -233,43 +247,19 @@ export function HiveWeightTrendChart({
         )}
       </View>
 
-      {/* 2. Range High/Low Highlights */}
-      {marketAnalysis.periodHigh !== undefined && !compact && (
-        <View style={styles.metricStrip}>
-          <Text style={styles.stripText}>
-            Range Low: <Text style={styles.stripValue}>{marketAnalysis.periodLow.toFixed(1)} kg</Text>
-          </Text>
-          <Text style={styles.stripDivider}>•</Text>
-          <Text style={styles.stripText}>
-            Range High: <Text style={styles.stripValue}>{marketAnalysis.periodHigh.toFixed(1)} kg</Text>
-          </Text>
-          {marketAnalysis.latestTimestamp && (
-            <>
-              <Text style={styles.stripDivider}>•</Text>
-              <Text style={styles.stripText}>
-                {new Date(marketAnalysis.latestTimestamp).toLocaleDateString([], {
-                  month: 'short',
-                  day: 'numeric',
-                })}
-              </Text>
-            </>
-          )}
-        </View>
-      )}
-
-      {/* 3. SVG Trajectory Chart Plot */}
+      {/* 2. Smooth Real-Scale SVG Chart */}
       {rangeReadings.length >= 2 ? (
         <View style={styles.chartBox}>
           <Svg width="100%" height={chartHeight} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
             <Defs>
               <LinearGradient id="honeyTrendGrad" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor={chartColor} stopOpacity="0.30" />
+                <Stop offset="0%" stopColor={chartColor} stopOpacity="0.16" />
                 <Stop offset="100%" stopColor={chartColor} stopOpacity="0.0" />
               </LinearGradient>
             </Defs>
 
-            {/* Horizontal Grid Guide Lines */}
-            {[0, 0.5, 1].map((ratio) => {
+            {/* Clean Hairline Grid Guide Lines */}
+            {[0, 0.33, 0.67, 1].map((ratio) => {
               const yVal = paddingTop + innerHeight - ratio * innerHeight;
               const weightVal = (minWeight + ratio * (maxWeight - minWeight)).toFixed(1);
               return (
@@ -280,14 +270,13 @@ export function HiveWeightTrendChart({
                     x2={chartWidth - paddingRight}
                     y2={yVal}
                     stroke={colors.surfaceBorder}
-                    strokeWidth="1"
-                    strokeDasharray="3,3"
+                    strokeWidth="0.75"
                   />
                   <SvgText
                     x={paddingLeft - 6}
                     y={yVal + 3}
                     fontSize="9"
-                    fill={colors.textSecondary}
+                    fill={colors.textMuted}
                     textAnchor="end"
                   >
                     {weightVal}
@@ -296,61 +285,65 @@ export function HiveWeightTrendChart({
               );
             })}
 
-            {/* Area Gradient Fill */}
+            {/* Subtle Harvest Target Line (20.0 kg) when inside visible Y range */}
+            {20.0 >= minWeight && 20.0 <= maxWeight && (() => {
+              const targetY = paddingTop + innerHeight - ((20.0 - minWeight) / (maxWeight - minWeight || 1)) * innerHeight;
+              return (
+                <Line
+                  x1={paddingLeft}
+                  y1={targetY}
+                  x2={chartWidth - paddingRight}
+                  y2={targetY}
+                  stroke={colors.sage}
+                  strokeWidth="1"
+                  strokeDasharray="4,4"
+                  opacity="0.7"
+                />
+              );
+            })()}
+
+            {/* Subtle Area Fill */}
             <Path d={areaD} fill="url(#honeyTrendGrad)" />
 
-            {/* Smooth Trajectory Line */}
+            {/* Smooth Continuous Line (no polka-dot clutter) */}
             <Path
               d={pathD}
               fill="none"
               stroke={chartColor}
-              strokeWidth="2.8"
+              strokeWidth="2.4"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
 
-            {/* Data Point Dots */}
-            {points.map((pt, idx) => (
-              <Circle
-                key={idx}
-                cx={pt.x}
-                cy={pt.y}
-                r="3"
-                fill={chartColor}
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
-              />
-            ))}
-
-            {/* Pulsing Live Marker at Latest Endpoint */}
+            {/* Clean Latest Reading Endpoint */}
             {latestPoint && (
               <>
                 <Circle
                   cx={latestPoint.x}
                   cy={latestPoint.y}
-                  r="6.5"
+                  r="5.5"
                   fill={chartColor}
-                  opacity="0.25"
+                  opacity="0.18"
                 />
                 <Circle
                   cx={latestPoint.x}
                   cy={latestPoint.y}
-                  r="4"
+                  r="3.5"
                   fill={chartColor}
                   stroke="#FFFFFF"
-                  strokeWidth="2"
+                  strokeWidth="1.5"
                 />
               </>
             )}
 
-            {/* X-Axis Timestamps */}
+            {/* X-Axis Timestamps (Start, Mid, Latest) */}
             {points.length > 0 && (
               <>
                 <SvgText
                   x={points[0].x}
                   y={chartHeight - 6}
                   fontSize="8.5"
-                  fill={colors.textSecondary}
+                  fill={colors.textMuted}
                   textAnchor="start"
                 >
                   {new Date(points[0].timestamp).toLocaleDateString([], {
@@ -358,11 +351,25 @@ export function HiveWeightTrendChart({
                     day: 'numeric',
                   })}
                 </SvgText>
+                {points.length >= 4 && (
+                  <SvgText
+                    x={points[Math.floor(points.length / 2)].x}
+                    y={chartHeight - 6}
+                    fontSize="8.5"
+                    fill={colors.textMuted}
+                    textAnchor="middle"
+                  >
+                    {new Date(points[Math.floor(points.length / 2)].timestamp).toLocaleDateString([], {
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                  </SvgText>
+                )}
                 <SvgText
                   x={points[points.length - 1].x}
                   y={chartHeight - 6}
                   fontSize="8.5"
-                  fill={colors.textSecondary}
+                  fill={colors.textMuted}
                   textAnchor="end"
                 >
                   {new Date(points[points.length - 1].timestamp).toLocaleDateString([], {
