@@ -4,7 +4,13 @@ export interface STTResult {
   text: string;
   language: SupportedLanguage;
   confidence?: number;
+  languageUncertain?: boolean;
+  isCodeMixed?: boolean;
   provider: string;
+  model?: string;
+  mode?: 'transcribe' | 'codemix';
+  audioBytes?: number;
+  sarvamApiMs?: number;
   isMock?: boolean;
 }
 
@@ -81,6 +87,10 @@ export interface TTSResult {
 
 export interface VoiceTurnMetrics {
   sttLatencyMs: number;
+  sarvamApiMs?: number;
+  sttAudioBytes?: number;
+  sttModel?: string;
+  sttMode?: string;
   userContextLatencyMs: number;
   ragLatencyMs: number;
   embeddingLatencyMs?: number;

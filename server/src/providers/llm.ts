@@ -2,13 +2,23 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { config } from '../config';
 import { BeekeeperContext, KnowledgeChunk, LLMAnswer, SupportedLanguage } from '../types';
 
+export interface LLMHistoryTurn {
+  user: string;
+  assistant: string;
+  language?: string;
+}
+
 export interface ILLMProvider {
   name: string;
   generateAnswer(params: {
     question: string;
     language: SupportedLanguage;
     beekeeperContext: BeekeeperContext | null;
-    retrievedKnowledge: KnowledgeChunk[];
+    retrievedKnowledge?: KnowledgeChunk[];
+    history?: LLMHistoryTurn[];
+    isCodeMixed?: boolean;
+    languageUncertain?: boolean;
+    onToken?: (delta: string) => void;
   }): Promise<LLMAnswer>;
 }
 
@@ -26,23 +36,30 @@ export class GeminiLLMProvider implements ILLMProvider {
     question,
     language,
     beekeeperContext,
-    retrievedKnowledge,
+    retrievedKnowledge = [],
+    history = [],
+    isCodeMixed = false,
+    languageUncertain = false,
+    onToken,
   }: {
     question: string;
     language: SupportedLanguage;
     beekeeperContext: BeekeeperContext | null;
-    retrievedKnowledge: KnowledgeChunk[];
+    retrievedKnowledge?: KnowledgeChunk[];
+    history?: LLMHistoryTurn[];
+    isCodeMixed?: boolean;
+    languageUncertain?: boolean;
+    onToken?: (delta: string) => void;
   }): Promise<LLMAnswer> {
     if (!this.client) {
       throw new Error('Gemini API key not configured for LLM answering. Add GEMINI_API_KEY in server/.env.');
     }
 
     const generationConfig: Record<string, any> = {
-      temperature: 0.25,
-      maxOutputTokens: 170,
+      temperature: 0.2,
+      maxOutputTokens: 130,
     };
     if (config.geminiModel.includes('2.5')) {
-      // Disable Gemini 2.5 thinking tokens so voice responses return in ~1s instead of 7-12s
       generationConfig.thinkingConfig = { thinkingBudget: 0 };
     }
 
@@ -51,38 +68,32 @@ export class GeminiLLMProvider implements ILLMProvider {
       generationConfig: generationConfig as any,
     });
 
-    // Format Knowledge context
+    // Format Retrieved RAG Knowledge context
     const knowledgeText = retrievedKnowledge.length > 0
       ? retrievedKnowledge
           .map((k, idx) => `[Doc ${idx + 1}: ${k.title}] (${k.id})\n${k.content}`)
           .join('\n\n')
-      : 'NO RETRIEVED KNOWLEDGE BASE ARTICLES AVAILABLE.';
+      : 'No specific HoneyChain doc matched; use general apiculture knowledge if the question is general.';
 
-    // Format Beekeeper Hive Context
-    let userContextText = 'Beekeeper hive data is unavailable (not signed in or cloud sync unavailable).';
+    // Format compact Beekeeper Hive & Batch Context
+    let userContextText = 'No personal hive/batch lookup needed for this general question.';
     if (beekeeperContext) {
-      const hivesWithTemp = beekeeperContext.hives.filter((h) => h.temperature != null);
-      const highestTempHive = hivesWithTemp.sort((a, b) => (b.temperature ?? 0) - (a.temperature ?? 0))[0];
-      const dueInspectionHives = beekeeperContext.hives.filter((h) => h.isInspectionDue).map((h) => h.name);
-
       const hivesList = beekeeperContext.hives.length > 0
-        ? beekeeperContext.hives.map(h =>
-            `- Hive "${h.name}" (ID: ${h.id}): Status=${h.status}, Weight=${h.weight != null ? `${h.weight} kg` : 'Unavailable'}, Temp=${h.temperature != null ? `${h.temperature}°C` : 'Unavailable'}, Humidity=${h.humidity != null ? `${h.humidity}%` : 'Unavailable'}, LastInspected=${h.lastInspected || 'Never'}, InspectionDue=${h.isInspectionDue ? 'YES' : 'NO'}, LastReadingAt=${h.latestReadingTimestamp || 'Unknown'}, Sensor=${h.sensorStatus || 'Not linked'}`
-          ).join('\n')
-        : 'Zero hives registered yet.';
+        ? beekeeperContext.hives.slice(0, 6).map(h =>
+            `${h.name}: status=${h.status}, weight=${h.weight != null ? `${h.weight} kg` : 'N/A'}, temp=${h.temperature != null ? `${h.temperature}°C` : 'N/A'}, sensor=${h.sensorStatus || 'none'}`
+          ).join(' | ')
+        : '0 hives registered.';
 
-      userContextText = `
-Beekeeper Name: ${beekeeperContext.displayName}
-Apiary: ${beekeeperContext.apiaryName || 'Cauvery Honey Farm'}
-Region: ${beekeeperContext.district ? `${beekeeperContext.district}, ` : ''}${beekeeperContext.state || 'Karnataka'}
-Registered Hives Count: ${beekeeperContext.hivesCount}
-Highest Temperature Hive: ${highestTempHive ? `${highestTempHive.name} at ${highestTempHive.temperature}°C (recorded ${highestTempHive.latestReadingTimestamp || 'recently'})` : 'No temperature readings recorded'}
-Hives Due For Inspection (>=14 days): ${dueInspectionHives.length > 0 ? dueInspectionHives.join(', ') : 'None'}
-Hives Details:
-${hivesList}
-Total Honey Harvested: ${beekeeperContext.totalHarvestKg} kg
-Recent Batches: ${beekeeperContext.recentBatches.length > 0 ? beekeeperContext.recentBatches.map(b => `${b.batchCode} (${b.honeyType}, ${b.quantity} kg)`).join(', ') : 'None'}`;
+      const batchesList = beekeeperContext.recentBatches.length > 0
+        ? beekeeperContext.recentBatches.slice(0, 4).map(b => `${b.batchCode} (${b.honeyType}, ${b.quantity} kg)`).join(', ')
+        : 'None';
+
+      userContextText = `Beekeeper: ${beekeeperContext.displayName} (${beekeeperContext.state || 'Karnataka'}). Hives(${beekeeperContext.hivesCount}): ${hivesList}. Batches: ${batchesList}.`;
     }
+
+    const historyText = history.length > 0
+      ? history.slice(-3).map((t, i) => `Turn ${i + 1} (${t.language || 'unknown'}): User="${t.user}" -> Assistant="${t.assistant}"`).join('\n')
+      : 'None';
 
     const langNameMap: Record<string, string> = {
       'kn-IN': 'Kannada (ಕನ್ನಡ)',
@@ -92,58 +103,105 @@ Recent Batches: ${beekeeperContext.recentBatches.length > 0 ? beekeeperContext.r
       'en-IN': 'Indian English',
       en: 'English',
     };
-    const targetLang = langNameMap[language] || 'the language of the user question';
+    const targetLang = langNameMap[language] || 'the exact language spoken by the user';
 
-    const systemPrompt = `You are "Talk to HoneyChain", an experienced, practical beekeeping assistant helping Indian beekeepers manage their apiaries.
+    const systemPrompt = `You are "Talk to HoneyChain", an expert, friendly Indian apiculture voice assistant.
 
-LANGUAGE REQUIREMENT:
-- Respond in the EXACT language requested/spoken by the user: ${targetLang}.
-- If Kannada, respond in natural spoken Kannada (ಕನ್ನಡ ಲಿಪಿ).
-- If Hindi, respond in polite, clear Hindi (देवनागरी लिपि).
-- If English, respond in simple, natural Indian English.
+MULTILINGUAL RULES (STRICT):
+1. Reply ONLY in ${targetLang}${isCodeMixed ? ' (keep natural mixed-language phrasing with English technical terms as spoken)' : ''}.
+2. Kannada input MUST receive Kannada script (ಕನ್ನಡ). Hindi input MUST receive Devanagari (हिन्दी). English input MUST receive English.
+3. NEVER switch to English because context labels or prior history turns are in English.
+4. Preserve HoneyChain technical terms (HoneyChain, DS18B20, HX711, ESP32, °C, kg, batch codes) without translating them.
+5. ${languageUncertain ? 'Language detection confidence was low: use conversation context or ask briefly in Kannada/Hindi/English which language they prefer.' : 'Keep the tone warm, concise, and practical.'}
 
-SPOKEN-STYLE RULES (CRITICAL FOR VOICE PLAYBACK):
-1. Be concise and actionable (2 to 3 crisp sentences, under 55 words total). Avoid generic chatbot greetings or filler.
-2. DO NOT use ANY markdown formatting (NO *, #, _, \`, •, -, or numbered lists).
-3. DO NOT include URLs or citation IDs inside the spoken answer.
-4. Clearly distinguish observed facts/readings from your recommended next step.
-
-STRICT GROUNDING & ANTI-HALLUCINATION RULES:
-1. For general beekeeping, disease, harvest, scheme, or sensor questions, rely ONLY on RETRIEVED KNOWLEDGE below. If RETRIEVED KNOWLEDGE says no articles matched and the question requires domain guidance you don't have, clearly say you do not have enough verified information in HoneyChain records and mark [NEEDS_ESCALATION].
-2. For personal apiary/hive questions, rely ONLY on BEEKEEPER HIVE DATA below. Always include actual hive names, actual values, and timestamps when available.
-3. NEVER invent missing sensor values, temperatures, weights, dates, or claim an action was performed. If hive data is unavailable, say so clearly.
-4. For chemical pesticides or severe disease, advise consulting a local KVK or apicultural officer.
+KNOWLEDGE & DATA GROUNDING RULES:
+1. GENERAL BEEKEEPING QUESTIONS: Use RETRIEVED KNOWLEDGE below when relevant, or your apiculture expertise when no doc matched. NEVER say "I don't have enough details" for general beekeeping questions.
+2. PERSONAL DATA QUESTIONS (user's own hives, temperatures, weights, batches, sensors, alerts): Answer using ONLY HIVE DATA below. Never invent readings, weights, temperatures, or batch codes. If specific personal data is missing or unavailable, state clearly what specific record is unavailable.
+3. MIXED QUESTIONS: Clearly separate what your HIVE DATA shows from your general beekeeping recommendation.
+4. FOLLOW-UPS: Use RECENT HISTORY for references like "that hive", "yesterday", or "improve it".
+5. SPOKEN FORMAT: 1 to 2 crisp sentences (under 45 words). NO markdown (*, #, _, \`, bullet points) and NO URLs.
 
 RETRIEVED KNOWLEDGE:
 ${knowledgeText}
 
-BEEKEEPER HIVE DATA:
-${userContextText}
-`;
+HIVE DATA: ${userContextText}
+RECENT HISTORY (for follow-up context; never override current language):
+${historyText}`;
 
-    const userPrompt = `Beekeeper Question: "${question}"
-
-Generate the grounded spoken answer in ${targetLang}:`;
+    const userPrompt = `Question (${targetLang}): "${question}"
+Answer in ${targetLang}:`;
 
     console.log(
-      `[LLM] Streaming answer using ${config.geminiModel} in ${targetLang} (ragChunks=${retrievedKnowledge.length}, hasUserCtx=${Boolean(beekeeperContext)}, hives=${beekeeperContext?.hivesCount ?? 0})...`
+      `[LLM] Streaming answer using ${config.geminiModel} in ${targetLang} (hasUserCtx=${Boolean(beekeeperContext)}, hives=${beekeeperContext?.hivesCount ?? 0}, history=${history.length})...`
     );
     const llmStart = Date.now();
     let firstTokenMs: number | undefined;
-    const streamResult = await model.generateContentStream([
-      { text: systemPrompt },
-      { text: userPrompt },
-    ]);
-
     let rawText = '';
-    for await (const chunk of streamResult.stream) {
-      const part = chunk.text();
-      if (part) {
-        if (firstTokenMs === undefined) {
-          firstTokenMs = Date.now() - llmStart;
-        }
-        rawText += part;
+
+    // True v1beta SSE streaming with thinkingBudget=0 for fast TTFT (~400-700ms)
+    const sseEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      config.geminiModel
+    )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(config.geminiApiKey)}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 14000);
+    try {
+      const res = await fetch(sseEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
+          generationConfig,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`Gemini SSE HTTP ${res.status}: ${errBody.slice(0, 160)}`);
       }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+
+        let newlineIdx = sseBuffer.indexOf('\n');
+        while (newlineIdx !== -1) {
+          const line = sseBuffer.slice(0, newlineIdx).trim();
+          sseBuffer = sseBuffer.slice(newlineIdx + 1);
+          if (line.startsWith('data:')) {
+            const jsonStr = line.slice(5).trim();
+            if (jsonStr && jsonStr !== '[DONE]') {
+              try {
+                const parsed = JSON.parse(jsonStr);
+                const part = parsed?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                if (part) {
+                  if (firstTokenMs === undefined) {
+                    firstTokenMs = Date.now() - llmStart;
+                  }
+                  rawText += part;
+                  if (onToken) onToken(part);
+                }
+              } catch (_) {}
+            }
+          }
+          newlineIdx = sseBuffer.indexOf('\n');
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!rawText.trim()) {
+      // Single clean fallback via SDK generateContent if SSE yielded empty
+      const fallbackRes = await model.generateContent([{ text: systemPrompt }, { text: userPrompt }]);
+      rawText = fallbackRes.response.text();
+      if (firstTokenMs === undefined) firstTokenMs = Date.now() - llmStart;
     }
 
     let responseText = rawText.trim();
@@ -236,9 +294,14 @@ export class LocalFallbackLLMProvider implements ILLMProvider {
   }
 }
 
+let cachedGeminiLLM: GeminiLLMProvider | null = null;
+
 export function createLLMProvider(): ILLMProvider {
   if (config.geminiApiKey) {
-    return new GeminiLLMProvider();
+    if (!cachedGeminiLLM) {
+      cachedGeminiLLM = new GeminiLLMProvider();
+    }
+    return cachedGeminiLLM;
   }
   if (config.allowMock) {
     return new LocalFallbackLLMProvider();

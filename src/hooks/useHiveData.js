@@ -140,8 +140,10 @@ export function useHiveData() {
     const attention = displayHives.filter((h) => h.status === 'attention').length;
     const critical = displayHives.filter((h) => h.status === 'critical').length;
 
-    // Real sensor telemetry: calculate averages ONLY from valid measurements on non-demo hives
-    const realSensorHives = displayHives.filter((h) => !h.isDemo);
+    // Real sensor telemetry: calculate averages ONLY from non-demo hives with a paired sensorDeviceId
+    const realSensorHives = displayHives.filter(
+      (h) => !h.isDemo && Boolean(String(h.sensorDeviceId || h.deviceId || '').trim())
+    );
     const hivesWithTemp = realSensorHives.filter((h) => typeof h.temperature === 'number');
     const hivesWithHumidity = realSensorHives.filter((h) => typeof h.humidity === 'number');
     const hivesWithWeight = realSensorHives.filter(

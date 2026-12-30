@@ -305,6 +305,11 @@ export class ResilientSTTProvider implements ISTTProvider {
   }
 }
 
+let cachedSTTProvider: ISTTProvider | null = null;
+
 export function createSTTProvider(): ISTTProvider {
-  return new ResilientSTTProvider();
+  if (!cachedSTTProvider) {
+    cachedSTTProvider = new ResilientSTTProvider();
+  }
+  return cachedSTTProvider;
 }

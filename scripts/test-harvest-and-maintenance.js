@@ -6,6 +6,7 @@ const assert = require('assert');
 
 // 1. Replicate Harvest Suggestion Logic
 const MIN_HARVEST_WEIGHT_GAIN_KG = 3.5;
+const MAX_HARVEST_WEIGHT_KG = 20.0;
 
 function evaluateHarvestSuggestions(hives = [], batches = [], recentReadingsMap = {}) {
   if (!Array.isArray(hives) || hives.length === 0) return [];
@@ -40,7 +41,13 @@ function evaluateHarvestSuggestions(hives = [], batches = [], recentReadingsMap 
       daysObserved = 14;
     }
 
-    if (netGainKg !== null && netGainKg >= MIN_HARVEST_WEIGHT_GAIN_KG) {
+    const maxWeightThreshold =
+      typeof hive.maxWeightThreshold === 'number' && hive.maxWeightThreshold > 0
+        ? hive.maxWeightThreshold
+        : MAX_HARVEST_WEIGHT_KG;
+    const reachedMaxWeight = currentWeight >= maxWeightThreshold;
+
+    if ((netGainKg !== null && netGainKg >= MIN_HARVEST_WEIGHT_GAIN_KG) || reachedMaxWeight) {
       const recentHarvest = batches.find((b) => {
         if (b.hiveId !== hive.id) return false;
         const harvestDate = new Date(b.harvestDate || b.createdAt || 0).getTime();
@@ -49,14 +56,18 @@ function evaluateHarvestSuggestions(hives = [], batches = [], recentReadingsMap 
       });
 
       if (!recentHarvest) {
+        const gainDisplay = netGainKg !== null ? netGainKg.toFixed(1) : currentWeight.toFixed(1);
         suggestions.push({
           hiveId: hive.id,
           hiveName: hive.name || `Box #${hive.id.slice(0, 6)}`,
           yardLocation: hive.location || hive.yard || 'Apiary Yard',
           currentWeightKg: currentWeight.toFixed(1),
-          netGainKg: netGainKg.toFixed(1),
+          netGainKg: gainDisplay,
           daysObserved: daysObserved || 14,
-          headline: `Inspect Honey Supers on ${hive.name}`,
+          reason: reachedMaxWeight ? 'max_weight' : 'weight_gain',
+          headline: reachedMaxWeight
+            ? `Harvest Ready: ${hive.name} reached ${currentWeight.toFixed(1)} kg`
+            : `Inspect Honey Supers on ${hive.name}`,
         });
       }
     }
@@ -144,11 +155,11 @@ function runTests() {
   });
 
   test('Suppresses harvest suggestion if gain is < 3.5 kg', () => {
-    const hives = [{ id: 'hive_2', name: 'Box 02', weight: 21.0 }];
+    const hives = [{ id: 'hive_2', name: 'Box 02', weight: 13.0 }];
     const readingsMap = {
       hive_2: [
-        { weight: 20.0, recordedAt: new Date(Date.now() - 14 * 86400000).toISOString() },
-        { weight: 21.0, recordedAt: new Date().toISOString() },
+        { weight: 12.0, recordedAt: new Date(Date.now() - 14 * 86400000).toISOString() },
+        { weight: 13.0, recordedAt: new Date().toISOString() },
       ],
     };
     const suggs = evaluateHarvestSuggestions(hives, [], readingsMap);
@@ -200,6 +211,13 @@ function runTests() {
     const customConfig = { inspectionIntervalDays: 7, cleaningIntervalDays: 14 };
     const status = getHiveMaintenanceStatus(hive, customConfig);
     assert.strictEqual(status.isInspectionDue, true);
+  });
+
+  test('Suggests harvest when weight reaches maximum threshold (>= 20.0 kg) without history', () => {
+    const hives = [{ id: 'hive_max', name: 'Full Box', weight: 21.5 }];
+    const suggestions = evaluateHarvestSuggestions(hives, [], {});
+    assert.strictEqual(suggestions.length, 1);
+    assert.strictEqual(suggestions[0].reason, 'max_weight');
   });
 
   console.log('\n======================================================');

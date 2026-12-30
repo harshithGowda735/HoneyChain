@@ -6,6 +6,8 @@
  * Never crashes if native audio components differ between client environments.
  */
 
+import { Vibration, Platform } from 'react-native';
+
 let expoAudio = null;
 let expoSpeech = null;
 let legacyFileSystem = null;
@@ -308,6 +310,96 @@ export function stopSpeechSafe() {
   }
 }
 
+function buildBuzzerWavBase64() {
+  const sampleRate = 8000;
+  const pulses = [
+    { freq: 880, ms: 220 },
+    { freq: 0, ms: 100 },
+    { freq: 660, ms: 220 },
+    { freq: 0, ms: 100 },
+    { freq: 880, ms: 220 },
+    { freq: 0, ms: 100 },
+    { freq: 660, ms: 320 },
+  ];
+  const totalSamples = pulses.reduce((sum, p) => sum + Math.floor((sampleRate * p.ms) / 1000), 0);
+  const dataSize = totalSamples * 2;
+  const bytes = new Uint8Array(44 + dataSize);
+  const view = new DataView(bytes.buffer);
+
+  const writeAscii = (offset, str) => {
+    for (let i = 0; i < str.length; i++) bytes[offset + i] = str.charCodeAt(i);
+  };
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let sampleIdx = 0;
+  for (const p of pulses) {
+    const count = Math.floor((sampleRate * p.ms) / 1000);
+    for (let i = 0; i < count; i++) {
+      let val = 0;
+      if (p.freq > 0) {
+        const phase = (2 * Math.PI * p.freq * i) / sampleRate;
+        val = Math.round((Math.sin(phase) * 0.75 + Math.sin(3 * phase) * 0.25) * 26000);
+      }
+      view.setInt16(44 + sampleIdx * 2, val, true);
+      sampleIdx++;
+    }
+  }
+
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += chars[b0 >> 2];
+    out += chars[((b0 & 3) << 4) | (b1 >> 4)];
+    out += i + 1 < bytes.length ? chars[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+    out += i + 2 < bytes.length ? chars[b2 & 63] : '=';
+  }
+  return out;
+}
+
+let cachedBuzzerWavBase64 = null;
+
+export async function playEmergencyBuzzer() {
+  try {
+    if (Platform.OS !== 'web' && typeof Vibration?.vibrate === 'function') {
+      Vibration.vibrate([0, 450, 150, 450, 150, 600]);
+    }
+  } catch (_) {}
+
+  try {
+    if (!cachedBuzzerWavBase64) {
+      cachedBuzzerWavBase64 = buildBuzzerWavBase64();
+    }
+    await playAudioResponse(cachedBuzzerWavBase64, 'Emergency hive temperature alert!', {
+      language: 'en-IN',
+      mimeType: 'audio/wav',
+    });
+  } catch (_) {}
+}
+
+export function stopEmergencyBuzzer() {
+  try {
+    if (Platform.OS !== 'web' && typeof Vibration?.cancel === 'function') {
+      Vibration.cancel();
+    }
+  } catch (_) {}
+  stopAudioPlayback();
+}
+
 export default {
   getExpoAudio,
   getExpoSpeech,
@@ -318,6 +410,8 @@ export default {
   configureAudioPlaybackMode,
   playAudioResponse,
   stopAudioPlayback,
+  playEmergencyBuzzer,
+  stopEmergencyBuzzer,
   speakSafe,
   stopSpeechSafe,
 };

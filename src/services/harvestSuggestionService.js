@@ -14,6 +14,7 @@ import { sendPhoneNotification } from './deviceNotificationService';
  */
 
 export const MIN_HARVEST_WEIGHT_GAIN_KG = 3.5; // Minimum gain suggesting honey super filling
+export const MAX_HARVEST_WEIGHT_KG = 20.0; // Maximum hive weight threshold suggesting harvest readiness
 
 /**
  * Evaluates whether any hive box warrants a physical comb inspection for harvest readiness.
@@ -57,8 +58,14 @@ export function evaluateHarvestSuggestions(hives = [], batches = [], recentReadi
       daysObserved = 14;
     }
 
-    // 2. Check if net gain exceeds threshold (e.g. +3.5 kg or more)
-    if (netGainKg !== null && netGainKg >= MIN_HARVEST_WEIGHT_GAIN_KG) {
+    const maxWeightThreshold =
+      typeof hive.maxWeightThreshold === 'number' && hive.maxWeightThreshold > 0
+        ? hive.maxWeightThreshold
+        : MAX_HARVEST_WEIGHT_KG;
+    const reachedMaxWeight = currentWeight >= maxWeightThreshold;
+
+    // 2. Check if net gain exceeds threshold OR hive reached maximum harvest weight
+    if ((netGainKg !== null && netGainKg >= MIN_HARVEST_WEIGHT_GAIN_KG) || reachedMaxWeight) {
       // 3. Check if already extracted recently (within last 14 days)
       const recentHarvest = batches.find((b) => {
         if (b.hiveId !== hive.id) return false;
@@ -68,15 +75,21 @@ export function evaluateHarvestSuggestions(hives = [], batches = [], recentReadi
       });
 
       if (!recentHarvest) {
+        const gainDisplay = netGainKg !== null ? netGainKg.toFixed(1) : currentWeight.toFixed(1);
         suggestions.push({
           hiveId: hive.id,
           hiveName: hive.name || `Box #${hive.id.slice(0, 6)}`,
           yardLocation: hive.location || hive.yard || 'Apiary Yard',
           currentWeightKg: currentWeight.toFixed(1),
-          netGainKg: netGainKg.toFixed(1),
+          netGainKg: gainDisplay,
           daysObserved: daysObserved || 14,
-          headline: `Inspect Honey Supers on ${hive.name}`,
-          recommendation: `Colony weight increased by +${netGainKg.toFixed(1)} kg over ${daysObserved || 14} days. Nectar accumulation detected.`,
+          reason: reachedMaxWeight ? 'max_weight' : 'weight_gain',
+          headline: reachedMaxWeight
+            ? `Harvest Ready: ${hive.name} reached ${currentWeight.toFixed(1)} kg`
+            : `Inspect Honey Supers on ${hive.name}`,
+          recommendation: reachedMaxWeight
+            ? `Colony weight reached ${currentWeight.toFixed(1)} kg (max harvest target ${maxWeightThreshold} kg). Ready for comb inspection & harvest.`
+            : `Colony weight increased by +${netGainKg.toFixed(1)} kg over ${daysObserved || 14} days. Nectar accumulation detected.`,
           caution: 'Verify physical frames before harvesting: Ensure combs are at least 80% capped to guarantee safe moisture content (<20%).',
         });
       }

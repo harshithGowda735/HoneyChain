@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   Image,
+  Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../constants/colors';
@@ -18,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { evaluateHivesTelemetry } from '../services/temperatureAlertService';
 import { evaluateHarvestSuggestions, notifyHarvestSuggestion } from '../services/harvestSuggestionService';
+import { playEmergencyBuzzer, stopEmergencyBuzzer } from '../services/nativeAudioBridge';
 import { getHiveMaintenanceStatus } from '../services/maintenanceService';
 import { FriendlyBee } from '../components/illustrations/FriendlyBee';
 import { HoneyJarIllustration } from '../components/illustrations/HoneyJarIllustration';
@@ -38,13 +40,52 @@ export function HomePage({
   const { t } = useLanguage();
   const [refreshing, setRefreshing] = React.useState(false);
 
-  // 1. Evaluate Temperature State Transitions & Trigger Phone Notifications (real hives only)
+  // In-app Emergency Temperature Alert state (for immediate visibility when temp >= 28°C)
+  const [emergencyAlert, setEmergencyAlert] = React.useState(null);
+  const alertedHiveTempsRef = React.useRef({});
+
+  // 1. Evaluate Temperature State Transitions & Trigger Phone + In-App Emergency Alerts (paired sensor hives only)
   React.useEffect(() => {
-    const realHives = hives.filter((h) => !h.isDemo);
+    const realHives = hives.filter(
+      (h) => !h.isDemo && Boolean(String(h.sensorDeviceId || h.deviceId || '').trim())
+    );
     if (user?.uid && realHives.length > 0) {
-      evaluateHivesTelemetry(user.uid, realHives).catch((err) =>
-        console.log('[HomePage] Telemetry evaluation notice:', err?.message)
-      );
+      evaluateHivesTelemetry(user.uid, realHives)
+        .then((alerts) => {
+          const critical = Array.isArray(alerts)
+            ? alerts.find((a) => a.type === 'temp_high' || a.severity === 'critical')
+            : null;
+          if (critical) {
+            setEmergencyAlert({
+              hiveName: critical.hiveName || 'Hive Colony',
+              temperature: critical.temperature,
+              message: critical.message,
+            });
+          }
+        })
+        .catch((err) =>
+          console.log('[HomePage] Telemetry evaluation notice:', err?.message)
+        );
+
+      // Also pop up immediate in-app emergency alert + buzzer if a real hive crosses >= 28.0°C in this session
+      for (const h of realHives) {
+        if (typeof h.temperature === 'number' && h.temperature >= 28.0) {
+          const prevTemp = alertedHiveTempsRef.current[h.id];
+          if (prevTemp === undefined || prevTemp < 28.0) {
+            alertedHiveTempsRef.current[h.id] = h.temperature;
+            playEmergencyBuzzer();
+            setEmergencyAlert({
+              hiveName: h.name || 'Hive Colony',
+              temperature: h.temperature,
+              message: `Temperature rose above room threshold (28.0°C) to ${h.temperature.toFixed(1)}°C. Inspect shade & ventilation immediately.`,
+            });
+            break;
+          }
+          alertedHiveTempsRef.current[h.id] = h.temperature;
+        } else if (typeof h.temperature === 'number' && h.temperature <= 26.5) {
+          alertedHiveTempsRef.current[h.id] = h.temperature;
+        }
+      }
     }
   }, [user?.uid, hives]);
 
@@ -71,6 +112,11 @@ export function HomePage({
     [activeColonies]
   );
 
+  const pairedSensorColonies = React.useMemo(
+    () => realActiveColonies.filter((h) => Boolean(String(h.sensorDeviceId || h.deviceId || '').trim())),
+    [realActiveColonies]
+  );
+
   // 2. Evaluate Harvest Suggestions for Specific Real Active Hive Boxes
   const harvestSuggestions = React.useMemo(() => {
     return evaluateHarvestSuggestions(realActiveColonies, batches);
@@ -87,12 +133,12 @@ export function HomePage({
     });
   }, [harvestSuggestions]);
 
-  // 3. Detect any Real Active Hives in Active Alert or Needing Inspection
+  // 3. Detect any Paired Sensor Hives in Active Alert or Needing Inspection
   const criticalTempHive = React.useMemo(() => {
-    return realActiveColonies.find(
-      (h) => typeof h.temperature === 'number' && (h.temperature >= 38.0 || h.temperature <= 29.0)
+    return pairedSensorColonies.find(
+      (h) => typeof h.temperature === 'number' && (h.temperature >= 28.0 || h.temperature <= 18.0)
     );
-  }, [realActiveColonies]);
+  }, [pairedSensorColonies]);
 
   const dueInspectionHive = React.useMemo(() => {
     for (const h of realActiveColonies) {
@@ -214,7 +260,7 @@ export function HomePage({
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.criticalAlertTitle}>
-              {criticalTempHive.temperature >= 38.0 ? '🚨 Overheating Alert' : '❄️ Chilling Risk Alert'} — {criticalTempHive.name}
+              {criticalTempHive.temperature >= 28.0 ? '🚨 High Temperature Emergency' : '❄️ Chilling Risk Alert'} — {criticalTempHive.name}
             </Text>
             <Text style={styles.criticalAlertDesc}>
               Internal temp is {criticalTempHive.temperature.toFixed(1)}°C. Check ventilation and shade.
@@ -477,6 +523,54 @@ export function HomePage({
           <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
         </View>
       </AppCard>
+
+      {/* In-App Emergency Temperature Alert Modal */}
+      <Modal
+        visible={Boolean(emergencyAlert)}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setEmergencyAlert(null)}
+      >
+        <View style={styles.emergencyOverlay}>
+          <View style={styles.emergencyModalCard}>
+            <View style={styles.emergencyIconCircle}>
+              <Ionicons name="warning" size={32} color="#FFFFFF" />
+            </View>
+            <Text style={styles.emergencyBadgeText}>EMERGENCY TEMPERATURE ALERT</Text>
+            <Text style={styles.emergencyHiveTitle}>{emergencyAlert?.hiveName}</Text>
+            {typeof emergencyAlert?.temperature === 'number' && (
+              <Text style={styles.emergencyTempValue}>
+                {emergencyAlert.temperature.toFixed(1)}°C
+              </Text>
+            )}
+            <Text style={styles.emergencyMessage}>{emergencyAlert?.message}</Text>
+
+            <View style={styles.emergencyActionsRow}>
+              <TouchableOpacity
+                style={styles.emergencyDismissBtn}
+                onPress={() => {
+                  stopEmergencyBuzzer();
+                  setEmergencyAlert(null);
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.emergencyDismissText}>Dismiss</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.emergencyInspectBtn}
+                onPress={() => {
+                  stopEmergencyBuzzer();
+                  setEmergencyAlert(null);
+                  if (onNavigateToTab) onNavigateToTab('apiary');
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.emergencyInspectText}>Inspect Colony</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -1027,6 +1121,89 @@ const styles = StyleSheet.create({
     fontSize: typography.size.xs,
     color: colors.textSecondary,
     marginTop: 2,
+  },
+  emergencyOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(30, 15, 10, 0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+  },
+  emergencyModalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFDF9',
+    borderRadius: borderRadius.xxl,
+    padding: spacing.xl,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#DC2626',
+    ...shadows.lg,
+  },
+  emergencyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#DC2626',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.sm,
+  },
+  emergencyBadgeText: {
+    fontSize: 11,
+    fontWeight: typography.weight.bold,
+    color: '#DC2626',
+    letterSpacing: 0.8,
+    marginBottom: 4,
+  },
+  emergencyHiveTitle: {
+    fontSize: typography.size.lg,
+    fontWeight: typography.weight.bold,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  emergencyTempValue: {
+    fontSize: 34,
+    fontWeight: typography.weight.bold,
+    color: '#DC2626',
+    marginVertical: 6,
+  },
+  emergencyMessage: {
+    fontSize: typography.size.sm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: spacing.lg,
+  },
+  emergencyActionsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    width: '100%',
+  },
+  emergencyDismissBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: borderRadius.lg,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    alignItems: 'center',
+  },
+  emergencyDismissText: {
+    fontSize: typography.size.sm,
+    fontWeight: typography.weight.semibold,
+    color: colors.textSecondary,
+  },
+  emergencyInspectBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: borderRadius.lg,
+    backgroundColor: '#DC2626',
+    alignItems: 'center',
+  },
+  emergencyInspectText: {
+    fontSize: typography.size.sm,
+    fontWeight: typography.weight.bold,
+    color: '#FFFFFF',
   },
 });
 

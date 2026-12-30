@@ -110,6 +110,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
   const [isCallbackSaved, setIsCallbackSaved] = useState(false);
   const [isSubmittingCallback, setIsSubmittingCallback] = useState(false);
   const [turnMetrics, setTurnMetrics] = useState(null);
+  const [conversationHistory, setConversationHistory] = useState([]);
   const [lastFailedAudioUri, setLastFailedAudioUri] = useState('');
 
   // Text query mode
@@ -188,22 +189,14 @@ export function TalkToHoneyChain({ visible, onClose }) {
   }, [cleanupAudio]);
 
   /**
-   * Speaks the personalized greeting immediately when the mic screen opens
+   * Speaks the personalized greeting using the warm backend voice (Sarvam Bulbul v3 shubh)
+   * with on-device speech fallback if offline.
    */
   const playGreetingAudio = useCallback(async (greeting, lang) => {
     if (!greeting) return;
     const reqId = ++greetingReqIdRef.current;
     setIsPlayingGreeting(true);
 
-    // 1. Instant on-device speech (zero network delay when opening mic)
-    const spoke = speakSafe(greeting, {
-      language: lang,
-      onDone: () => setIsPlayingGreeting(false),
-      onError: () => setIsPlayingGreeting(false),
-    });
-    if (spoke) return;
-
-    // 2. Fallback to backend TTS if on-device speech is unavailable
     try {
       const ttsRes = await synthesizeSpeech(greeting, lang);
       if (reqId !== greetingReqIdRef.current) return;
@@ -218,9 +211,13 @@ export function TalkToHoneyChain({ visible, onClose }) {
       }
     } catch (_) {}
 
-    if (reqId === greetingReqIdRef.current) {
-      setIsPlayingGreeting(false);
-    }
+    if (reqId !== greetingReqIdRef.current) return;
+    const spoke = speakSafe(greeting, {
+      language: lang,
+      onDone: () => setIsPlayingGreeting(false),
+      onError: () => setIsPlayingGreeting(false),
+    });
+    if (!spoke) setIsPlayingGreeting(false);
   }, []);
 
   // When modal becomes visible: set greeting, speak immediately, and verify server
@@ -282,7 +279,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
     setAssistantState('transcribing');
 
     try {
-      const response = await sendVoiceTurn(uri, selectedLanguage);
+      const response = await sendVoiceTurn(uri, selectedLanguage, conversationHistory);
       if (response && response.metrics) {
         response.metrics.recordingDurationMs = recordingDurationMs;
       }
@@ -344,11 +341,13 @@ export function TalkToHoneyChain({ visible, onClose }) {
         return;
       }
 
-      // Initialize recorder using expo-audio
+      // Initialize recorder using speech-optimized preset (smaller upload, faster STT)
       if (expoAudio.AudioModule?.AudioRecorder) {
-        const recorder = new expoAudio.AudioModule.AudioRecorder(
-          expoAudio.RecordingPresets?.HIGH_QUALITY || {}
-        );
+        const speechPreset =
+          expoAudio.RecordingPresets?.LOW_QUALITY ||
+          expoAudio.RecordingPresets?.HIGH_QUALITY ||
+          {};
+        const recorder = new expoAudio.AudioModule.AudioRecorder(speechPreset);
         await recorder.prepareToRecordAsync();
         if (!isPressHeldRef.current) {
           try {
@@ -449,7 +448,7 @@ export function TalkToHoneyChain({ visible, onClose }) {
     setTextInput('');
 
     try {
-      const response = await sendTextTurn(query, selectedLanguage);
+      const response = await sendTextTurn(query, selectedLanguage, conversationHistory);
       handleResponse(response);
     } catch (err) {
       console.warn('[Voice Assistant] Text query error:', err?.message);
@@ -478,6 +477,14 @@ export function TalkToHoneyChain({ visible, onClose }) {
     setNeedsHumanSupport(Boolean(response.needsHumanSupport));
     setIsMockActive(Boolean(response.isMock));
     setTurnMetrics(response.metrics || null);
+    setConversationHistory((prev) => [
+      ...prev.slice(-3),
+      {
+        user: response.transcript || '',
+        assistant: response.answerText || '',
+        language: targetLang,
+      },
+    ]);
     setAssistantState('speaking');
 
     // 2. Play audio if already bundled, or synthesize progressively via Gemini TTS

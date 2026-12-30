@@ -184,6 +184,15 @@ app.post(
       const language = (req.body.language || 'en-IN') as SupportedLanguage;
       const textQuery = req.body.textQuery ? String(req.body.textQuery) : undefined;
       const skipTts = req.body.skipTts === true || req.body.skipTts === 'true';
+      let history: any[] | undefined;
+      if (Array.isArray(req.body.history)) {
+        history = req.body.history.slice(-4);
+      } else if (typeof req.body.history === 'string' && req.body.history.trim().startsWith('[')) {
+        try {
+          const parsedHist = JSON.parse(req.body.history);
+          if (Array.isArray(parsedHist)) history = parsedHist.slice(-4);
+        } catch (_) {}
+      }
       const file = req.file;
 
       let audioBuffer = file ? file.buffer : undefined;
@@ -209,6 +218,7 @@ app.post(
         uid,
         idToken: verifiedToken,
         textQuery,
+        history,
         skipTts,
       });
 
