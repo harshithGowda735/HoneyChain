@@ -21,10 +21,14 @@ import { evaluateHivesTelemetry } from '../services/temperatureAlertService';
 import { evaluateHarvestSuggestions, notifyHarvestSuggestion } from '../services/harvestSuggestionService';
 import { playEmergencyBuzzer, stopEmergencyBuzzer } from '../services/nativeAudioBridge';
 import { getHiveMaintenanceStatus } from '../services/maintenanceService';
+import { isHiveSensorLive } from '../services/sensorService';
 import { FriendlyBee } from '../components/illustrations/FriendlyBee';
 import { HoneyJarIllustration } from '../components/illustrations/HoneyJarIllustration';
 import { BeehiveIllustration } from '../components/illustrations/BeehiveIllustration';
 import { HoneycombPattern } from '../components/illustrations/HoneycombPattern';
+
+// Module-level set so switching tabs (Home <-> Apiary) never re-triggers an acknowledged alarm
+const acknowledgedCriticalHiveIds = new Set();
 
 export function HomePage({
   stats,
@@ -44,37 +48,51 @@ export function HomePage({
   const [emergencyAlert, setEmergencyAlert] = React.useState(null);
   const alertedHiveTempsRef = React.useRef({});
 
-  // 1. Evaluate Temperature State Transitions & Trigger Phone + In-App Emergency Alerts (paired sensor hives only)
+  // 1. Evaluate Temperature State Transitions & Trigger Phone + In-App Emergency Alerts (live paired sensor hives only)
   React.useEffect(() => {
-    const realHives = hives.filter(
-      (h) => !h.isDemo && Boolean(String(h.sensorDeviceId || h.deviceId || '').trim())
-    );
+    const realHives = hives.filter((h) => isHiveSensorLive(h));
     if (user?.uid && realHives.length > 0) {
-      evaluateHivesTelemetry(user.uid, realHives)
-        .then((alerts) => {
-          const critical = Array.isArray(alerts)
-            ? alerts.find((a) => a.type === 'temp_high' || a.severity === 'critical')
-            : null;
-          if (critical) {
-            setEmergencyAlert({
-              hiveName: critical.hiveName || 'Hive Colony',
-              temperature: critical.temperature,
-              message: critical.message,
-            });
-          }
-        })
-        .catch((err) =>
-          console.log('[HomePage] Telemetry evaluation notice:', err?.message)
-        );
-
-      // Also pop up immediate in-app emergency alert + buzzer if a real hive crosses >= 28.0°C in this session
+      // Clear acknowledgement once a hive cools back below recovery threshold (26.5°C)
       for (const h of realHives) {
+        if (typeof h.temperature === 'number' && h.temperature <= 26.5) {
+          acknowledgedCriticalHiveIds.delete(h.id);
+        }
+      }
+
+      const unacknowledgedHives = realHives.filter(
+        (h) => !acknowledgedCriticalHiveIds.has(h.id)
+      );
+
+      if (unacknowledgedHives.length > 0) {
+        evaluateHivesTelemetry(user.uid, unacknowledgedHives)
+          .then((alerts) => {
+            const critical = Array.isArray(alerts)
+              ? alerts.find((a) => a.type === 'temp_high' || a.severity === 'critical')
+              : null;
+            if (critical && !acknowledgedCriticalHiveIds.has(critical.hiveId)) {
+              playEmergencyBuzzer();
+              setEmergencyAlert({
+                hiveId: critical.hiveId || null,
+                hiveName: critical.hiveName || 'Hive Colony',
+                temperature: critical.temperature,
+                message: critical.message,
+              });
+            }
+          })
+          .catch((err) =>
+            console.log('[HomePage] Telemetry evaluation notice:', err?.message)
+          );
+      }
+
+      // Also pop up immediate in-app emergency alert + buzzer if an unacknowledged live hive crosses >= 28.0°C
+      for (const h of unacknowledgedHives) {
         if (typeof h.temperature === 'number' && h.temperature >= 28.0) {
           const prevTemp = alertedHiveTempsRef.current[h.id];
           if (prevTemp === undefined || prevTemp < 28.0) {
             alertedHiveTempsRef.current[h.id] = h.temperature;
             playEmergencyBuzzer();
             setEmergencyAlert({
+              hiveId: h.id,
               hiveName: h.name || 'Hive Colony',
               temperature: h.temperature,
               message: `Temperature rose above room threshold (28.0°C) to ${h.temperature.toFixed(1)}°C. Inspect shade & ventilation immediately.`,
@@ -86,8 +104,12 @@ export function HomePage({
           alertedHiveTempsRef.current[h.id] = h.temperature;
         }
       }
+    } else {
+      alertedHiveTempsRef.current = {};
+      stopEmergencyBuzzer();
+      Promise.resolve().then(() => setEmergencyAlert(null));
     }
-  }, [user?.uid, hives]);
+  }, [user?.uid, hives, stats?.hasSensorReadings]);
 
   const harvestedHiveIds = React.useMemo(() => {
     const ids = new Set();
@@ -113,7 +135,7 @@ export function HomePage({
   );
 
   const pairedSensorColonies = React.useMemo(
-    () => realActiveColonies.filter((h) => Boolean(String(h.sensorDeviceId || h.deviceId || '').trim())),
+    () => realActiveColonies.filter((h) => isHiveSensorLive(h)),
     [realActiveColonies]
   );
 
@@ -531,44 +553,81 @@ export function HomePage({
         visible={Boolean(emergencyAlert)}
         transparent={true}
         animationType="fade"
-        onRequestClose={() => setEmergencyAlert(null)}
+        onRequestClose={() => {
+          stopEmergencyBuzzer();
+          setEmergencyAlert(null);
+        }}
       >
         <View style={styles.emergencyOverlay}>
           <View style={styles.emergencyModalCard}>
-            <View style={styles.emergencyIconCircle}>
-              <Ionicons name="warning" size={32} color="#FFFFFF" />
+            <View style={styles.emergencyHeaderBand}>
+              <View style={styles.emergencyLivePill}>
+                <View style={styles.emergencyLiveDot} />
+                <Text style={styles.emergencyLiveText}>ALARM ACTIVE</Text>
+              </View>
+              <Ionicons name="thermometer" size={20} color="#FFFFFF" />
             </View>
-            <Text style={styles.emergencyBadgeText}>EMERGENCY TEMPERATURE ALERT</Text>
-            <Text style={styles.emergencyHiveTitle}>{emergencyAlert?.hiveName}</Text>
-            {typeof emergencyAlert?.temperature === 'number' && (
-              <Text style={styles.emergencyTempValue}>
-                {emergencyAlert.temperature.toFixed(1)}°C
-              </Text>
-            )}
-            <Text style={styles.emergencyMessage}>{emergencyAlert?.message}</Text>
 
-            <View style={styles.emergencyActionsRow}>
-              <TouchableOpacity
-                style={styles.emergencyDismissBtn}
-                onPress={() => {
-                  stopEmergencyBuzzer();
-                  setEmergencyAlert(null);
-                }}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.emergencyDismissText}>Dismiss</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.emergencyInspectBtn}
-                onPress={() => {
-                  stopEmergencyBuzzer();
-                  setEmergencyAlert(null);
-                  if (onNavigateToTab) onNavigateToTab('apiary');
-                }}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.emergencyInspectText}>Inspect Colony</Text>
-              </TouchableOpacity>
+            <View style={styles.emergencyBody}>
+              <View style={styles.emergencyIconCircle}>
+                <Ionicons name="warning" size={32} color="#DC2626" />
+              </View>
+
+              <Text style={styles.emergencyBadgeText}>HIGH HIVE TEMPERATURE</Text>
+              <Text style={styles.emergencyHiveTitle}>{emergencyAlert?.hiveName}</Text>
+
+              {typeof emergencyAlert?.temperature === 'number' && (
+                <View style={styles.emergencyTempBox}>
+                  <Text style={styles.emergencyTempValue}>
+                    {emergencyAlert.temperature.toFixed(1)}°C
+                  </Text>
+                  <Text style={styles.emergencyTempLimit}>Threshold: 28.0°C</Text>
+                </View>
+              )}
+
+              <Text style={styles.emergencyMessage}>{emergencyAlert?.message}</Text>
+
+              <View style={styles.emergencyActionsCol}>
+                <TouchableOpacity
+                  style={styles.emergencyInspectBtn}
+                  onPress={() => {
+                    if (emergencyAlert?.hiveId) {
+                      acknowledgedCriticalHiveIds.add(emergencyAlert.hiveId);
+                    }
+                    hives.forEach((h) => {
+                      if (typeof h.temperature === 'number' && h.temperature >= 28.0) {
+                        acknowledgedCriticalHiveIds.add(h.id);
+                      }
+                    });
+                    stopEmergencyBuzzer();
+                    setEmergencyAlert(null);
+                    if (onNavigateToTab) onNavigateToTab('apiary');
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.emergencyInspectText}>Inspect Colony</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.emergencyDismissBtn}
+                  onPress={() => {
+                    if (emergencyAlert?.hiveId) {
+                      acknowledgedCriticalHiveIds.add(emergencyAlert.hiveId);
+                    }
+                    hives.forEach((h) => {
+                      if (typeof h.temperature === 'number' && h.temperature >= 28.0) {
+                        acknowledgedCriticalHiveIds.add(h.id);
+                      }
+                    });
+                    stopEmergencyBuzzer();
+                    setEmergencyAlert(null);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.emergencyDismissText}>Silence Alarm</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
         </View>
@@ -1134,19 +1193,51 @@ const styles = StyleSheet.create({
   emergencyModalCard: {
     width: '100%',
     maxWidth: 360,
-    backgroundColor: '#FFFDF9',
+    backgroundColor: '#FFFEF8',
     borderRadius: borderRadius.xxl,
-    padding: spacing.xl,
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#DC2626',
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#FCA5A5',
     ...shadows.lg,
   },
-  emergencyIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+  emergencyHeaderBand: {
     backgroundColor: '#DC2626',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  emergencyLivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: borderRadius.full,
+    gap: 6,
+  },
+  emergencyLiveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FFFFFF',
+  },
+  emergencyLiveText: {
+    fontSize: 10,
+    fontWeight: typography.weight.bold,
+    color: '#FFFFFF',
+    letterSpacing: 0.8,
+  },
+  emergencyBody: {
+    padding: spacing.xl,
+    alignItems: 'center',
+  },
+  emergencyIconCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: '#FEE2E2',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.sm,
@@ -1154,21 +1245,36 @@ const styles = StyleSheet.create({
   emergencyBadgeText: {
     fontSize: 11,
     fontWeight: typography.weight.bold,
-    color: '#DC2626',
+    color: '#B91C1C',
     letterSpacing: 0.8,
     marginBottom: 4,
   },
   emergencyHiveTitle: {
-    fontSize: typography.size.lg,
+    fontSize: typography.size.xl,
     fontWeight: typography.weight.bold,
     color: colors.textPrimary,
     textAlign: 'center',
   },
+  emergencyTempBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: borderRadius.xl,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.sm + 2,
+    alignItems: 'center',
+    marginVertical: spacing.md,
+  },
   emergencyTempValue: {
-    fontSize: 34,
+    fontSize: 36,
     fontWeight: typography.weight.bold,
     color: '#DC2626',
-    marginVertical: 6,
+  },
+  emergencyTempLimit: {
+    fontSize: typography.size.xs,
+    color: '#991B1B',
+    fontWeight: typography.weight.semibold,
+    marginTop: 2,
   },
   emergencyMessage: {
     fontSize: typography.size.sm,
@@ -1177,35 +1283,35 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginBottom: spacing.lg,
   },
-  emergencyActionsRow: {
-    flexDirection: 'row',
+  emergencyActionsCol: {
     gap: spacing.sm,
     width: '100%',
   },
-  emergencyDismissBtn: {
-    flex: 1,
-    paddingVertical: 12,
+  emergencyInspectBtn: {
+    width: '100%',
+    paddingVertical: 14,
     borderRadius: borderRadius.lg,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    backgroundColor: '#DC2626',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  emergencyInspectText: {
+    fontSize: typography.size.md,
+    fontWeight: typography.weight.bold,
+    color: '#FFFFFF',
+  },
+  emergencyDismissBtn: {
+    width: '100%',
+    paddingVertical: 10,
+    borderRadius: borderRadius.lg,
     alignItems: 'center',
   },
   emergencyDismissText: {
     fontSize: typography.size.sm,
     fontWeight: typography.weight.semibold,
     color: colors.textSecondary,
-  },
-  emergencyInspectBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: borderRadius.lg,
-    backgroundColor: '#DC2626',
-    alignItems: 'center',
-  },
-  emergencyInspectText: {
-    fontSize: typography.size.sm,
-    fontWeight: typography.weight.bold,
-    color: '#FFFFFF',
   },
 });
 

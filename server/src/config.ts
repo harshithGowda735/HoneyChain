@@ -66,8 +66,8 @@ export const config = {
     .map((s: string) => s.trim())
     .filter(Boolean),
   telemetryRateLimitWindowMs: parseInt(process.env.TELEMETRY_RATE_LIMIT_WINDOW_MS || '60000', 10),
-  telemetryRateLimitMax: parseInt(process.env.TELEMETRY_RATE_LIMIT_MAX || '10', 10),
-  telemetryUnauthRateLimitMax: parseInt(process.env.TELEMETRY_UNAUTH_RATE_LIMIT_MAX || '20', 10),
+  telemetryRateLimitMax: parseInt(process.env.TELEMETRY_RATE_LIMIT_MAX || '20', 10),
+  telemetryUnauthRateLimitMax: parseInt(process.env.TELEMETRY_UNAUTH_RATE_LIMIT_MAX || '30', 10),
   blockchainRpcUrl: process.env.BLOCKCHAIN_RPC_URL || '',
   blockchainPrivateKey: process.env.BLOCKCHAIN_PRIVATE_KEY || '',
   blockchainContractAddress: process.env.BLOCKCHAIN_CONTRACT_ADDRESS || '',

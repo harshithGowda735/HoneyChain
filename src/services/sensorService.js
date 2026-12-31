@@ -15,6 +15,27 @@ import { db } from './firebase';
 import { getHiveById } from './hiveService';
 
 const READINGS_STORAGE_KEY_PREFIX = '@honeychain_readings_';
+export const SENSOR_OFFLINE_THRESHOLD_MS = 90 * 1000; // 90 seconds (3x 30s or 9x 10s intervals)
+
+export function extractReadingTimestampMs(rawTs) {
+  if (!rawTs) return null;
+  if (typeof rawTs?.toMillis === 'function') return rawTs.toMillis();
+  if (typeof rawTs?.seconds === 'number') return rawTs.seconds * 1000;
+  const parsed = new Date(rawTs).getTime();
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * Returns true only if the hive has a paired sensor AND received a reading within SENSOR_OFFLINE_THRESHOLD_MS.
+ */
+export function isHiveSensorLive(hive, nowMs = Date.now()) {
+  if (!hive || hive.isDemo) return false;
+  const hasDevice = Boolean(String(hive.sensorDeviceId || hive.deviceId || '').trim());
+  if (!hasDevice) return false;
+  const lastMs = extractReadingTimestampMs(hive.lastReadingAt || hive.lastPingAt);
+  if (!lastMs) return false;
+  return nowMs - lastMs <= SENSOR_OFFLINE_THRESHOLD_MS;
+}
 
 async function getLocalReadings(hiveId) {
   try {
@@ -88,13 +109,13 @@ export function determineSensorConnectionStatus(hive, latestReading) {
   }
 
   const ageMs = Date.now() - readingTime;
-  const ageHours = ageMs / (1000 * 60 * 60);
 
-  if (ageHours <= 24) {
+  if (ageMs <= SENSOR_OFFLINE_THRESHOLD_MS) {
+    const secs = Math.max(0, Math.round(ageMs / 1000));
     return {
       code: 'connected',
       label: 'Connected & Live',
-      description: `ESP32 + HX711 active. Last reading received ${Math.round(ageHours)}h ago.`,
+      description: `ESP32 active. Last reading received ${secs}s ago.`,
       badgeColor: '#07583F',
       badgeBg: '#E8F2EC',
       isConnected: true,
@@ -102,14 +123,17 @@ export function determineSensorConnectionStatus(hive, latestReading) {
     };
   }
 
+  const ageMinutes = Math.floor(ageMs / 60000);
+  const agoLabel = ageMinutes >= 60 ? `${Math.floor(ageMinutes / 60)}h` : `${Math.max(1, ageMinutes)}m`;
+
   return {
-    code: 'stale',
-    label: 'Reading stale (>24h)',
-    description: `Last telemetry received over ${Math.floor(ageHours / 24)}d ago. Check hive battery/scale.`,
-    badgeColor: '#B45309',
-    badgeBg: '#FEF3C7',
+    code: 'disconnected',
+    label: 'Not Connected',
+    description: `No ESP32 telemetry for ${agoLabel}. Check device power and Wi-Fi.`,
+    badgeColor: '#DC2626',
+    badgeBg: '#FEE2E2',
     isConnected: false,
-    lastReadingAt: new Date(readingTime).toLocaleDateString(),
+    lastReadingAt: new Date(readingTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   };
 }
 
@@ -245,5 +269,7 @@ export default {
   getLatestHiveReading,
   subscribeToHiveReadings,
   determineSensorConnectionStatus,
+  isHiveSensorLive,
+  SENSOR_OFFLINE_THRESHOLD_MS,
 };
 

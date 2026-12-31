@@ -311,15 +311,15 @@ export function stopSpeechSafe() {
 }
 
 function buildBuzzerWavBase64() {
-  const sampleRate = 8000;
+  const sampleRate = 22050;
   const pulses = [
-    { freq: 880, ms: 220 },
-    { freq: 0, ms: 100 },
-    { freq: 660, ms: 220 },
-    { freq: 0, ms: 100 },
-    { freq: 880, ms: 220 },
-    { freq: 0, ms: 100 },
-    { freq: 660, ms: 320 },
+    { freq: 1568, ms: 240 },
+    { freq: 0, ms: 70 },
+    { freq: 2093, ms: 240 },
+    { freq: 0, ms: 70 },
+    { freq: 1568, ms: 240 },
+    { freq: 0, ms: 70 },
+    { freq: 2093, ms: 320 },
   ];
   const totalSamples = pulses.reduce((sum, p) => sum + Math.floor((sampleRate * p.ms) / 1000), 0);
   const dataSize = totalSamples * 2;
@@ -350,7 +350,12 @@ function buildBuzzerWavBase64() {
       let val = 0;
       if (p.freq > 0) {
         const phase = (2 * Math.PI * p.freq * i) / sampleRate;
-        val = Math.round((Math.sin(phase) * 0.75 + Math.sin(3 * phase) * 0.25) * 26000);
+        // Rich, full-scale square-like harmonic blend for maximum phone speaker loudness
+        const harmonic =
+          Math.sin(phase) * 0.72 +
+          Math.sin(2 * phase) * 0.22 +
+          Math.sin(3 * phase) * 0.18;
+        val = Math.max(-32767, Math.min(32767, Math.round(harmonic * 32767)));
       }
       view.setInt16(44 + sampleIdx * 2, val, true);
       sampleIdx++;
@@ -372,26 +377,50 @@ function buildBuzzerWavBase64() {
 }
 
 let cachedBuzzerWavBase64 = null;
+let emergencyBuzzerActive = false;
+let emergencyBuzzerTimer = null;
 
 export async function playEmergencyBuzzer() {
+  if (emergencyBuzzerActive) return;
+  emergencyBuzzerActive = true;
+
   try {
     if (Platform.OS !== 'web' && typeof Vibration?.vibrate === 'function') {
-      Vibration.vibrate([0, 450, 150, 450, 150, 600]);
+      // Repeat vibration continuously until stopEmergencyBuzzer() is called
+      Vibration.vibrate([0, 500, 180, 500, 180], true);
     }
   } catch (_) {}
 
-  try {
-    if (!cachedBuzzerWavBase64) {
-      cachedBuzzerWavBase64 = buildBuzzerWavBase64();
+  const triggerSirenCycle = async () => {
+    if (!emergencyBuzzerActive) return;
+    try {
+      if (!cachedBuzzerWavBase64) {
+        cachedBuzzerWavBase64 = buildBuzzerWavBase64();
+      }
+      await playAudioResponse(cachedBuzzerWavBase64, 'Emergency hive temperature alert!', {
+        language: 'en-IN',
+        mimeType: 'audio/wav',
+      });
+    } catch (_) {}
+  };
+
+  triggerSirenCycle();
+  emergencyBuzzerTimer = setInterval(() => {
+    if (!emergencyBuzzerActive) {
+      clearInterval(emergencyBuzzerTimer);
+      emergencyBuzzerTimer = null;
+      return;
     }
-    await playAudioResponse(cachedBuzzerWavBase64, 'Emergency hive temperature alert!', {
-      language: 'en-IN',
-      mimeType: 'audio/wav',
-    });
-  } catch (_) {}
+    triggerSirenCycle();
+  }, 1500);
 }
 
 export function stopEmergencyBuzzer() {
+  emergencyBuzzerActive = false;
+  if (emergencyBuzzerTimer) {
+    clearInterval(emergencyBuzzerTimer);
+    emergencyBuzzerTimer = null;
+  }
   try {
     if (Platform.OS !== 'web' && typeof Vibration?.cancel === 'function') {
       Vibration.cancel();
