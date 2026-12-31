@@ -52,6 +52,29 @@ export function useHiveData() {
   const [batchSearchQuery, setBatchSearchQuery] = useState('');
   const [selectedBatchId, setSelectedBatchId] = useState(null);
 
+  const enrichHivesWithLatestRawLoadCell = useCallback(
+    async (hiveList) => {
+      if (!uid || !Array.isArray(hiveList) || hiveList.length === 0) return hiveList;
+      return Promise.all(
+        hiveList.map(async (h) => {
+          const hasDevice = Boolean(String(h?.sensorDeviceId || h?.deviceId || '').trim());
+          if (!hasDevice || h?.isDemo || typeof h?.rawLoadCell === 'number') {
+            return h;
+          }
+          try {
+            const recent = await getRecentHiveReadings(h.id, uid, 1);
+            const latest = recent?.[0];
+            if (latest && typeof latest.rawLoadCell === 'number' && Number.isFinite(latest.rawLoadCell)) {
+              return { ...h, rawLoadCell: latest.rawLoadCell };
+            }
+          } catch (_) {}
+          return h;
+        })
+      );
+    },
+    [uid]
+  );
+
   // Fetch all user-owned data with instant local hydration + non-blocking background sync
   const loadUserData = useCallback(async () => {
     if (!uid) {
@@ -85,7 +108,10 @@ export function useHiveData() {
         getUserActivities(uid, 15),
       ]);
 
-      if (hivesData && hivesData.length > 0) setHives(hivesData);
+      if (hivesData && hivesData.length > 0) {
+        const enriched = await enrichHivesWithLatestRawLoadCell(hivesData);
+        setHives(enriched);
+      }
       if (batchesData && batchesData.length > 0) setBatches(batchesData);
       setActivities(activitiesData || []);
     } catch (err) {
@@ -93,7 +119,7 @@ export function useHiveData() {
     } finally {
       setLoading(false);
     }
-  }, [uid]);
+  }, [uid, enrichHivesWithLatestRawLoadCell]);
 
   // Load data whenever authenticated user changes & attach live Firestore onSnapshot listener
   useEffect(() => {
@@ -110,9 +136,11 @@ export function useHiveData() {
       };
     }
 
-    const unsubscribe = subscribeToUserHives(uid, (liveHives) => {
-      if (Array.isArray(liveHives)) {
-        setHives(liveHives);
+    const unsubscribe = subscribeToUserHives(uid, async (liveHives) => {
+      if (cancelled || !Array.isArray(liveHives)) return;
+      const enriched = await enrichHivesWithLatestRawLoadCell(liveHives);
+      if (!cancelled) {
+        setHives(enriched);
         setLoading(false);
       }
     });
@@ -121,7 +149,7 @@ export function useHiveData() {
       cancelled = true;
       if (typeof unsubscribe === 'function') unsubscribe();
     };
-  }, [loadUserData, uid]);
+  }, [loadUserData, uid, enrichHivesWithLatestRawLoadCell]);
 
   // Keep Colonies strictly to real hives; include demo harvested batch in Harvests
   const displayHives = hives;
