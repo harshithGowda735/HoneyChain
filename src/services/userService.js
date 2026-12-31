@@ -57,10 +57,10 @@ export async function getUserProfile(uid) {
   // 1. Check local cache first for instant rendering
   const localProfile = await getLocalProfile(uid);
 
-  // 2. Attempt Firestore sync with fast timeout
+  // 2. Attempt Firestore sync
   try {
     const userDocRef = doc(db, 'users', uid);
-    const snap = await withTimeout(getDoc(userDocRef), 2000);
+    const snap = await withTimeout(getDoc(userDocRef), 4000);
     if (snap.exists()) {
       const remoteData = { id: snap.id, ...snap.data() };
       await saveLocalProfile(uid, remoteData);
@@ -79,7 +79,18 @@ export async function getUserProfile(uid) {
 export async function createUserProfile(uid, data = {}) {
   if (!uid) throw new Error('User ID is required to create profile.');
 
-  // 1. Check existing local or remote profile
+  // 1. Always check Firestore first so an existing user's profile is NEVER overwritten
+  try {
+    const userDocRef = doc(db, 'users', uid);
+    const snap = await withTimeout(getDoc(userDocRef), 4000);
+    if (snap.exists()) {
+      const remoteData = { id: snap.id, ...snap.data() };
+      await saveLocalProfile(uid, remoteData);
+      return remoteData;
+    }
+  } catch (_) {}
+
+  // 2. Check existing local profile before falling back to defaults
   const existingLocal = await getLocalProfile(uid);
   const resolvedIsComplete =
     data.isProfileComplete !== undefined
@@ -115,19 +126,16 @@ export async function createUserProfile(uid, data = {}) {
   // Save locally first so profile data is never lost
   await saveLocalProfile(uid, finalProfile);
 
-  // Attempt Firestore sync
+  // Attempt Firestore create if document does not exist
   try {
     const userDocRef = doc(db, 'users', uid);
-    const snap = await getDoc(userDocRef);
-    if (!snap.exists()) {
-      const firestoreProfile = {
-        ...finalProfile,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      delete firestoreProfile.id;
-      await setDoc(userDocRef, firestoreProfile);
-    }
+    const firestoreProfile = {
+      ...finalProfile,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    delete firestoreProfile.id;
+    await setDoc(userDocRef, firestoreProfile, { merge: true });
   } catch (err) {
     // Permissions or network notice — local state safely preserved
     console.log('[HoneyChain Auth] Local profile active for session:', uid);

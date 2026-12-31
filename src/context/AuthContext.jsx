@@ -29,36 +29,24 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let isMounted = true;
+    let attemptedCachedReconnect = false;
 
-    // 1. Restore local session immediately for smooth offline & demo persistence
-    AsyncStorage.getItem(AUTH_SESSION_KEY)
-      .then(async (raw) => {
-        if (!isMounted) return;
-        if (raw) {
-          try {
-            const cachedUser = JSON.parse(raw);
-            if (cachedUser?.uid) {
-              setUser(cachedUser);
-              // Instant local profile hydration (0ms)
-              const localProf = await getLocalProfile(cachedUser.uid);
-              if (localProf && isMounted) {
-                setUserProfile(localProf);
-              }
-              // Ensure real Firebase Auth session is connected in background for Firestore rules
-              if (!auth.currentUser) {
-                signInOrCreateBeekeeperAuth(cachedUser.phoneNumber || '+919876543210').catch((err) => {
-                  console.log('[AuthContext] Background Firebase session note:', err?.message);
-                });
-              }
-            }
-          } catch (_) {}
+    // 1. Pre-hydrate cached user & profile immediately (without ending loading before Firebase Auth restores)
+    AsyncStorage.getItem(AUTH_SESSION_KEY).then(async (raw) => {
+      if (!isMounted || !raw) return;
+      try {
+        const cachedUser = JSON.parse(raw);
+        if (cachedUser?.uid) {
+          setUser((prev) => prev || cachedUser);
+          const localProf = await getLocalProfile(cachedUser.uid);
+          if (localProf && isMounted) {
+            setUserProfile((prev) => prev || localProf);
+          }
         }
-      })
-      .finally(() => {
-        if (isMounted) setLoading(false);
-      });
+      } catch (_) {}
+    });
 
-    // 2. Subscribe to Firebase Auth state changes
+    // 2. Subscribe to Firebase Auth state changes — source of truth for session restoration
     const unsubscribe = onAuthStateChanged(
       auth,
       async (firebaseUser) => {
@@ -74,17 +62,51 @@ export function AuthProvider({ children }) {
             })
           );
           try {
-            const profile = await createUserProfile(firebaseUser.uid, {
-              phoneNumber: firebaseUser.phoneNumber || '',
-              displayName: firebaseUser.displayName || '',
-            });
-            setUserProfile(profile);
+            let profile = await getUserProfile(firebaseUser.uid);
+            if (!profile) {
+              profile = await createUserProfile(firebaseUser.uid, {
+                phoneNumber: firebaseUser.phoneNumber || '',
+                displayName: firebaseUser.displayName || '',
+              });
+            }
+            if (isMounted) setUserProfile(profile);
           } catch (profileErr) {
             console.warn('[HoneyChain Auth] User profile load error:', profileErr?.message);
           }
+          if (isMounted) {
+            setLoading(false);
+            setAuthError(null);
+          }
+          return;
         }
-        setLoading(false);
-        setAuthError(null);
+
+        // firebaseUser is null: check if we have a cached phone session to restore before showing login
+        if (!attemptedCachedReconnect) {
+          attemptedCachedReconnect = true;
+          try {
+            const raw = await AsyncStorage.getItem(AUTH_SESSION_KEY);
+            if (raw) {
+              const cachedUser = JSON.parse(raw);
+              if (cachedUser?.uid) {
+                const localProf = await getLocalProfile(cachedUser.uid);
+                const phone = cachedUser.phoneNumber || localProf?.phoneNumber || '';
+                if (phone) {
+                  try {
+                    await signInOrCreateBeekeeperAuth(phone);
+                    return; // onAuthStateChanged will fire again with the restored firebaseUser
+                  } catch (reconnectErr) {
+                    console.log('[AuthContext] Background session restore notice:', reconnectErr?.message);
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        if (isMounted) {
+          setLoading(false);
+          setAuthError(null);
+        }
       },
       (error) => {
         if (!isMounted) return;

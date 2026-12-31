@@ -29,7 +29,7 @@ const firebaseConfig = {
 // 1. Initialize or reuse existing Firebase App instance
 export const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// 2. Initialize React Native Auth with persistence
+// 2. Initialize React Native Auth with AsyncStorage persistence (single initialization)
 let authInstance;
 try {
   if (Platform.OS !== 'web' && typeof getReactNativePersistence === 'function') {
@@ -40,8 +40,13 @@ try {
     authInstance = getAuth(app);
   }
 } catch (error) {
-  // If already initialized during hot reload/fast refresh, retrieve existing instance
-  authInstance = getAuth(app);
+  // Retrieve existing instance on Fast Refresh / already-initialized
+  if (error?.code === 'auth/already-initialized' || /already-initialized/i.test(error?.message || '')) {
+    authInstance = getAuth(app);
+  } else {
+    console.warn('[HoneyChain Firebase] Auth initialization notice:', error?.message || error);
+    authInstance = getAuth(app);
+  }
 }
 
 export const auth = authInstance;
