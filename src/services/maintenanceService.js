@@ -1,4 +1,4 @@
-import { updateHiveDoc } from './hiveService';
+import { updateHive as updateHiveDoc } from './hiveService';
 import { sendPhoneNotification } from './deviceNotificationService';
 
 export const DEFAULT_MAINTENANCE_CONFIG = {
@@ -23,6 +23,13 @@ export const INSPECTION_CHECKLIST_ITEMS = [
  * @param {object} hive - Hive record
  * @param {object} [config] - Configurable interval overrides
  */
+function parseTimestampMs(raw) {
+  if (!raw) return NaN;
+  if (typeof raw?.toMillis === 'function') return raw.toMillis();
+  if (typeof raw?.seconds === 'number') return raw.seconds * 1000;
+  return new Date(raw).getTime();
+}
+
 export function getHiveMaintenanceStatus(hive, config = DEFAULT_MAINTENANCE_CONFIG) {
   if (!hive) return null;
 
@@ -34,9 +41,9 @@ export function getHiveMaintenanceStatus(hive, config = DEFAULT_MAINTENANCE_CONF
   let isInspectionDue = false;
 
   if (hive.lastInspectedAt) {
-    const inspectedTime = new Date(hive.lastInspectedAt).getTime();
+    const inspectedTime = parseTimestampMs(hive.lastInspectedAt);
     if (!isNaN(inspectedTime)) {
-      daysSinceInspection = Math.floor((now - inspectedTime) / (1000 * 60 * 60 * 24));
+      daysSinceInspection = Math.max(0, Math.floor((now - inspectedTime) / (1000 * 60 * 60 * 24)));
       isInspectionDue = daysSinceInspection >= cfg.inspectionIntervalDays;
     } else {
       isInspectionDue = true;
@@ -51,9 +58,9 @@ export function getHiveMaintenanceStatus(hive, config = DEFAULT_MAINTENANCE_CONF
   let isCleaningDue = false;
 
   if (hive.lastCleanedAt) {
-    const cleanedTime = new Date(hive.lastCleanedAt).getTime();
+    const cleanedTime = parseTimestampMs(hive.lastCleanedAt);
     if (!isNaN(cleanedTime)) {
-      daysSinceCleaning = Math.floor((now - cleanedTime) / (1000 * 60 * 60 * 24));
+      daysSinceCleaning = Math.max(0, Math.floor((now - cleanedTime) / (1000 * 60 * 60 * 24)));
       isCleaningDue = daysSinceCleaning >= cfg.cleaningIntervalDays;
     } else {
       isCleaningDue = true;
