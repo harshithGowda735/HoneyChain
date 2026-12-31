@@ -138,6 +138,7 @@ export interface IngestTelemetryPayload {
   deviceId: string;
   temperature: number;
   weight?: number;
+  rawLoadCell?: number;
   humidity?: number;
   batteryLevel?: number;
   timestamp?: string | number;
@@ -153,6 +154,7 @@ export interface IngestTelemetryResult {
   metrics: {
     temperature: number;
     weight?: number;
+    rawLoadCell?: number;
     humidity?: number;
     batteryLevel?: number;
   };

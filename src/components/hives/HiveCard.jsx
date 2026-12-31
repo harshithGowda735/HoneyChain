@@ -103,6 +103,13 @@ export function HiveCard({ hive, onPress }) {
           </Text>
         </View>
       </View>
+
+      {hasPairedSensor && typeof hive.rawLoadCell === 'number' && (
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: spacing.xs, paddingHorizontal: spacing.xs }}>
+          <Text style={styles.telemetryLabel}>Load Cell Raw Reading</Text>
+          <Text style={[styles.telemetryValue, { fontSize: typography.size.sm }]}>{Math.round(hive.rawLoadCell)}</Text>
+        </View>
+      )}
     </AppCard>
   );
 }

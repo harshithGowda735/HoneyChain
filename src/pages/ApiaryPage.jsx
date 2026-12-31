@@ -669,6 +669,13 @@ export function ApiaryPage({
                     onAddScaleReading={() => setAddReadingModalVisible(true)}
                   />
 
+                  {typeof selectedHive.rawLoadCell === 'number' && (
+                    <View style={[styles.detailStatBox, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.md, marginBottom: spacing.md }]}>
+                      <Text style={styles.detailStatLabel}>Load Cell Raw Reading</Text>
+                      <Text style={styles.detailStatValue}>{Math.round(selectedHive.rawLoadCell)}</Text>
+                    </View>
+                  )}
+
                   {/* Maintenance & Inspection Status */}
                   <View style={styles.maintenanceDetailBox}>
                     <View style={{ flex: 1 }}>

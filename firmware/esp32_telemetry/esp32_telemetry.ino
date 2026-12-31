@@ -82,6 +82,9 @@ struct PendingTelemetry {
   bool hasWeight = false;
   float weight = 0.0f;
 
+  bool hasRawLoadCell = false;
+  long rawLoadCell = 0;
+
   bool hasTimestamp = false;
   char timestampIso[25] = {0};
 
@@ -96,6 +99,7 @@ static unsigned long lastWifiAttemptAt = 0;
 
 static bool hasSampledOnce = false;
 static bool ntpInitialized = false;
+static bool scaleConnected = false;
 static bool scaleCalibrated = false;
 
 // ---------------------------------------------------------------------------
@@ -152,7 +156,8 @@ static void ensureWifiNonBlocking(unsigned long nowMs) {
 // SENSOR READING
 // ---------------------------------------------------------------------------
 
-static bool readSensors(float &outTemp, float &outWeight, bool &outHasWeight) {
+static bool readSensors(float &outTemp, float &outWeight, bool &outHasWeight,
+                        long &outRawLoadCell, bool &outHasRawLoadCell) {
 
   Serial.println();
   Serial.println("======================================");
@@ -183,13 +188,25 @@ static bool readSensors(float &outTemp, float &outWeight, bool &outHasWeight) {
     Serial.println(temperature);
   }
 
-  // HX711 WEIGHT
+  // HX711 RAW & CALIBRATED WEIGHT
 
   outHasWeight = false;
+  outHasRawLoadCell = false;
+
+  if (scale.is_ready()) {
+    long rawVal = scale.read();
+    outRawLoadCell = rawVal;
+    outHasRawLoadCell = true;
+
+    Serial.print("[HX711] Load Cell Raw Reading: ");
+    Serial.println(rawVal);
+  } else {
+    Serial.println("[HX711] Scale not ready for raw read.");
+  }
 
   if (!scaleCalibrated) {
 
-    Serial.println("[WEIGHT] Calibration unavailable. Weight omitted.");
+    Serial.println("[WEIGHT] Calibration unavailable. Calibrated kg weight omitted.");
 
   } else if (scale.wait_ready_timeout(1000)) {
 
@@ -279,6 +296,12 @@ static void transmitPendingReading(unsigned long nowMs) {
   if (pendingReading.hasWeight) {
 
     jsonPayload += String(",\"weight\":") + String(pendingReading.weight, 2);
+  }
+
+  if (pendingReading.hasRawLoadCell) {
+
+    jsonPayload +=
+        String(",\"rawLoadCell\":") + String(pendingReading.rawLoadCell);
   }
 
   if (pendingReading.hasTimestamp) {
@@ -478,43 +501,40 @@ void setup() {
 
   scale.begin(PIN_HX711_DOUT, PIN_HX711_SCK);
 
-  // Calibration is valid only if the HX711 responds.
-
+  // Check hardware readiness independently of calibration factor.
+  scaleConnected = scale.wait_ready_timeout(1500);
   scaleCalibrated = false;
 
-  if (fabsf(HX711_CALIBRATION_FACTOR) > 0.01f) {
+  if (!scaleConnected) {
 
-    if (scale.wait_ready_timeout(1500)) {
+    Serial.println("[WARNING] HX711 not responding. Check DT/SCK wiring.");
 
-      scale.set_scale(HX711_CALIBRATION_FACTOR);
+  } else if (fabsf(HX711_CALIBRATION_FACTOR) > 0.01f) {
 
-      if (HX711_AUTO_TARE_ON_BOOT) {
+    scale.set_scale(HX711_CALIBRATION_FACTOR);
 
-        scale.tare(10);
+    if (HX711_AUTO_TARE_ON_BOOT) {
 
-        Serial.println("[HX711] Auto tare completed.");
+      scale.tare(10);
 
-      } else {
-
-        scale.set_offset(HX711_TARE_OFFSET);
-
-        Serial.print("[HX711] Tare offset: ");
-
-        Serial.println(HX711_TARE_OFFSET);
-      }
-
-      scaleCalibrated = true;
-
-      Serial.println("[SUCCESS] HX711 calibration initialized.");
+      Serial.println("[HX711] Auto tare completed.");
 
     } else {
 
-      Serial.println("[WARNING] HX711 not responding. Weight disabled.");
+      scale.set_offset(HX711_TARE_OFFSET);
+
+      Serial.print("[HX711] Tare offset: ");
+
+      Serial.println(HX711_TARE_OFFSET);
     }
+
+    scaleCalibrated = true;
+
+    Serial.println("[SUCCESS] HX711 calibration initialized.");
 
   } else {
 
-    Serial.println("[WARNING] Invalid calibration factor. Weight disabled.");
+    Serial.println("[INFO] HX711 connected without calibration; rawLoadCell enabled, kg weight omitted.");
   }
 
   // WIFI INITIALIZATION
@@ -584,10 +604,13 @@ void loop() {
 
     float temperature = 0.0f;
     float weight = 0.0f;
+    long rawLoadCell = 0;
 
     bool hasWeight = false;
+    bool hasRawLoadCell = false;
 
-    if (readSensors(temperature, weight, hasWeight)) {
+    if (readSensors(temperature, weight, hasWeight, rawLoadCell,
+                    hasRawLoadCell)) {
 
       // Preserve a pending reading rather than silently replacing it.
 
@@ -600,6 +623,10 @@ void loop() {
         pendingReading.hasWeight = hasWeight;
 
         pendingReading.weight = weight;
+
+        pendingReading.hasRawLoadCell = hasRawLoadCell;
+
+        pendingReading.rawLoadCell = rawLoadCell;
 
         pendingReading.retryCount = 0;
 
