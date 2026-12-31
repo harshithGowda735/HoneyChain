@@ -4,11 +4,10 @@ import { Ionicons } from '@expo/vector-icons';
 import colors from '../../constants/colors';
 import { spacing, borderRadius, typography } from '../../constants/layout';
 import AppCard from '../common/AppCard';
-import { formatTemperature, formatHumidity } from '../../utils/formatSensorValue';
+import { formatTemperature } from '../../utils/formatSensorValue';
 
-export function SensorSummaryCard({ avgTemperature, avgHumidity }) {
+export function SensorSummaryCard({ avgTemperature }) {
   const hasTemp = avgTemperature !== null && avgTemperature !== undefined;
-  const hasHumidity = avgHumidity !== null && avgHumidity !== undefined;
 
   return (
     <View style={styles.containerRow}>
@@ -38,36 +37,6 @@ export function SensorSummaryCard({ avgTemperature, avgHumidity }) {
           />
           <Text style={styles.statusFooterText} numberOfLines={1}>
             {hasTemp ? 'Optimal 34.0–36.0°C' : 'Awaiting sensor connection'}
-          </Text>
-        </View>
-      </AppCard>
-
-      {/* Humidity Card */}
-      <AppCard style={styles.halfCard} elevation="card">
-        <View style={styles.cardHeader}>
-          <View style={[styles.iconBox, { backgroundColor: '#E0F2FE' }]}>
-            <Ionicons name="water-outline" size={20} color={colors.sensor.humidity} />
-          </View>
-          <View style={styles.statusPill}>
-            <Text style={styles.statusPillText}>
-              {hasHumidity ? 'ACTIVE NODE' : 'AWAITING NODE'}
-            </Text>
-          </View>
-        </View>
-
-        <Text style={styles.metricTitle}>Hive Humidity</Text>
-        <Text style={[styles.metricValue, { color: hasHumidity ? colors.sensor.humidity : colors.textMuted }]}>
-          {hasHumidity ? formatHumidity(avgHumidity) : '--'}
-        </Text>
-
-        <View style={styles.statusFooter}>
-          <Ionicons
-            name={hasHumidity ? 'checkmark-circle' : 'radio-outline'}
-            size={13}
-            color={hasHumidity ? colors.status.healthy.indicator : colors.textMuted}
-          />
-          <Text style={styles.statusFooterText} numberOfLines={1}>
-            {hasHumidity ? 'Optimal 50–65% RH' : 'Awaiting sensor connection'}
           </Text>
         </View>
       </AppCard>

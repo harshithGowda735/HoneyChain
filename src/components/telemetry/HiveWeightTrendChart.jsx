@@ -61,6 +61,32 @@ export function HiveWeightTrendChart({
       .sort((a, b) => a.timestamp - b.timestamp);
   }, [readings, referenceNow]);
 
+  // Separate raw HX711 ADC readings (never plotted on the kg axis)
+  const rawLoadCellReadings = useMemo(() => {
+    return readings
+      .filter((r) => typeof r.rawLoadCell === 'number' && Number.isFinite(r.rawLoadCell))
+      .map((r) => {
+        let ts = 0;
+        if (r.recordedAt?.toMillis) {
+          ts = r.recordedAt.toMillis();
+        } else if (r.recordedAt?.seconds) {
+          ts = r.recordedAt.seconds * 1000;
+        } else if (r.recordedAt) {
+          ts = new Date(r.recordedAt).getTime();
+        }
+        return {
+          rawLoadCell: Math.round(r.rawLoadCell),
+          timestamp: ts || referenceNow,
+        };
+      })
+      .sort((a, b) => a.timestamp - b.timestamp);
+  }, [readings, referenceNow]);
+
+  const latestRawReading =
+    rawLoadCellReadings.length > 0
+      ? rawLoadCellReadings[rawLoadCellReadings.length - 1]
+      : null;
+
   // 2. Filter by selected time window
   const rangeReadings = useMemo(() => {
     if (validReadings.length === 0) return [];
@@ -382,18 +408,45 @@ export function HiveWeightTrendChart({
           </Svg>
         </View>
       ) : (
-        /* Empty / Single Reading Initial State */
+        /* Empty / Single Calibrated Reading Initial State */
         <View style={styles.emptyCard}>
           <HoneyDropIllustration size={36} />
           <Text style={styles.emptyTitle}>
             {validReadings.length === 1
               ? `Baseline Calibrated (${validReadings[0].weight.toFixed(1)} kg)`
-              : 'Scale Trajectory Awaiting Readings'}
+              : 'No Calibrated Weight Readings Yet'}
           </Text>
           <Text style={styles.emptyDesc}>
             {validReadings.length === 1
-              ? 'Subsequent scale measurements will generate the colony accumulation curve.'
-              : 'Record manual measurements or connect an ESP32 + HX711 scale.'}
+              ? 'Subsequent calibrated scale measurements will generate the colony weight graph.'
+              : 'Calibrate the HX711 scale (calibration factor & tare offset) or record manual kg readings to plot weight.'}
+          </Text>
+        </View>
+      )}
+
+      {/* Separate Raw HX711 Load-Cell Telemetry (never plotted on kg axis) */}
+      {latestRawReading && (
+        <View
+          style={{
+            marginTop: spacing.sm,
+            paddingTop: spacing.sm,
+            borderTopWidth: 1,
+            borderTopColor: colors.surfaceBorder,
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <View>
+            <Text style={[styles.tickerBadge, { color: colors.textSecondary }]}>
+              Load Cell Raw Reading
+            </Text>
+            <Text style={{ fontSize: typography.size.xs - 1, color: colors.textMuted }}>
+              Uncalibrated sensor stream ({rawLoadCellReadings.length} reading{rawLoadCellReadings.length === 1 ? '' : 's'})
+            </Text>
+          </View>
+          <Text style={[styles.latestPriceText, { fontSize: typography.size.md }]}>
+            {latestRawReading.rawLoadCell} raw ADC counts
           </Text>
         </View>
       )}

@@ -5,7 +5,7 @@ import colors from '../../constants/colors';
 import { spacing, borderRadius, typography, shadows } from '../../constants/layout';
 import AppCard from '../common/AppCard';
 import StatusBadge from '../common/StatusBadge';
-import { formatTemperature, formatHumidity, formatWeight } from '../../utils/formatSensorValue';
+import { formatTemperature, formatWeight } from '../../utils/formatSensorValue';
 import { getHiveMaintenanceStatus } from '../../services/maintenanceService';
 
 export function HiveCard({ hive, onPress }) {
@@ -13,7 +13,6 @@ export function HiveCard({ hive, onPress }) {
 
   const hasPairedSensor = Boolean(String(hive.sensorDeviceId || hive.deviceId || '').trim());
   const hasTemp = hasPairedSensor && typeof hive.temperature === 'number';
-  const hasHumidity = hasPairedSensor && typeof hive.humidity === 'number';
   const hasWeight = hasPairedSensor && typeof hive.weight === 'number';
 
   const isTempCritical = hasTemp && (hive.temperature >= 28.0 || hive.temperature <= 18.0);
@@ -87,19 +86,6 @@ export function HiveCard({ hive, onPress }) {
           </View>
           <Text style={[styles.telemetryValue, { color: isTempCritical ? colors.status.critical.text : colors.primaryDark }]}>
             {hasTemp ? formatTemperature(hive.temperature) : '--'}
-          </Text>
-        </View>
-
-        <View style={styles.telemetryDivider} />
-
-        {/* Humidity */}
-        <View style={styles.telemetryItem}>
-          <View style={styles.telemetryLabelRow}>
-            <Ionicons name="water-outline" size={13} color={colors.sensor.humidity} />
-            <Text style={styles.telemetryLabel}>Humidity</Text>
-          </View>
-          <Text style={[styles.telemetryValue, { color: colors.textSecondary }]}>
-            {hasHumidity ? formatHumidity(hive.humidity) : '--'}
           </Text>
         </View>
       </View>

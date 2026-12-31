@@ -30,7 +30,6 @@ import {
   getRecentHiveReadings,
   subscribeToHiveReadings,
 } from '../services/sensorService';
-import { DEMO_GROWING_READINGS } from '../data/demoShowcaseData';
 import { saveHiveMaintenance, getHiveMaintenanceStatus } from '../services/maintenanceService';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -72,11 +71,7 @@ export function ApiaryPage({
   React.useEffect(() => {
     let isMounted = true;
     let unsubscribe = () => {};
-    if (selectedHive?.isDemo) {
-      Promise.resolve().then(() => {
-        if (isMounted) setSelectedHiveReadings(DEMO_GROWING_READINGS);
-      });
-    } else if (selectedHive?.id && user?.uid) {
+    if (selectedHive?.id && user?.uid) {
       getRecentHiveReadings(selectedHive.id, user.uid, 50).then((list) => {
         if (isMounted) {
           if (list.length === 0 && (typeof selectedHive.weight === 'number' || typeof selectedHive.latestWeight === 'number')) {
@@ -85,6 +80,7 @@ export function ApiaryPage({
                 weight: selectedHive.weight ?? selectedHive.latestWeight,
                 temperature: selectedHive.temperature,
                 humidity: selectedHive.humidity,
+                rawLoadCell: selectedHive.rawLoadCell,
                 recordedAt: selectedHive.updatedAt || selectedHive.createdAt,
               },
             ]);
@@ -133,7 +129,6 @@ export function ApiaryPage({
   // Form State: Manual Scale / Sensor Reading
   const [readingWeight, setReadingWeight] = useState('');
   const [readingTemp, setReadingTemp] = useState('');
-  const [readingHumidity, setReadingHumidity] = useState('');
   const [readingNotes, setReadingNotes] = useState('');
   const [isSubmittingReading, setIsSubmittingReading] = useState(false);
 
@@ -305,10 +300,9 @@ export function ApiaryPage({
 
     const weightNum = readingWeight ? Number(readingWeight) : null;
     const tempNum = readingTemp ? Number(readingTemp) : null;
-    const humNum = readingHumidity ? Number(readingHumidity) : null;
 
-    if (weightNum === null && tempNum === null && humNum === null) {
-      Alert.alert('Missing Value', 'Please enter at least one measurement (weight, temperature, or humidity).');
+    if (weightNum === null && tempNum === null) {
+      Alert.alert('Missing Value', 'Please enter at least one measurement (weight or temperature).');
       return;
     }
 
@@ -317,7 +311,6 @@ export function ApiaryPage({
       const payload = {
         weight: weightNum,
         temperature: tempNum,
-        humidity: humNum,
         source: 'manual',
         notes: readingNotes.trim(),
         deviceId: selectedHive.sensorDeviceId || null,
@@ -338,12 +331,10 @@ export function ApiaryPage({
         latestWeight: weightNum !== null ? weightNum : prev.latestWeight,
         weight: weightNum !== null ? weightNum : prev.weight,
         temperature: tempNum !== null ? tempNum : prev.temperature,
-        humidity: humNum !== null ? humNum : prev.humidity,
       }));
 
       setReadingWeight('');
       setReadingTemp('');
-      setReadingHumidity('');
       setReadingNotes('');
       setAddReadingModalVisible(false);
       Alert.alert('Measurement Saved', 'Scale reading added to colony weight history.');
@@ -654,12 +645,6 @@ export function ApiaryPage({
                       </Text>
                       <Text style={styles.detailStatLabel}>Brood Temp</Text>
                     </View>
-                    <View style={styles.detailStatBox}>
-                      <Text style={[styles.detailStatValue, { color: colors.sensor.humidity }]}>
-                        {typeof selectedHive.humidity === 'number' ? `${selectedHive.humidity}%` : '--'}
-                      </Text>
-                      <Text style={styles.detailStatLabel}>Humidity</Text>
-                    </View>
                   </View>
 
                   {/* Weight Growth Graph Component */}
@@ -681,7 +666,7 @@ export function ApiaryPage({
                     return (
                       <View style={[styles.detailStatBox, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.md, marginBottom: spacing.md }]}>
                         <Text style={styles.detailStatLabel}>Load Cell Raw Reading</Text>
-                        <Text style={styles.detailStatValue}>{Math.round(rawVal)}</Text>
+                        <Text style={styles.detailStatValue}>{Math.round(rawVal)} raw ADC counts</Text>
                       </View>
                     );
                   })()}
@@ -914,29 +899,16 @@ export function ApiaryPage({
                 />
               </View>
 
-              <View style={styles.formRow}>
-                <View style={[styles.formGroup, { flex: 1 }]}>
-                  <Text style={styles.formLabel}>Brood Temp (°C)</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="e.g. 34.8"
-                    placeholderTextColor={colors.textMuted}
-                    keyboardType="numeric"
-                    value={readingTemp}
-                    onChangeText={setReadingTemp}
-                  />
-                </View>
-                <View style={[styles.formGroup, { flex: 1 }]}>
-                  <Text style={styles.formLabel}>Humidity (%)</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="e.g. 58"
-                    placeholderTextColor={colors.textMuted}
-                    keyboardType="numeric"
-                    value={readingHumidity}
-                    onChangeText={setReadingHumidity}
-                  />
-                </View>
+              <View style={styles.formGroup}>
+                <Text style={styles.formLabel}>Brood Temp (°C)</Text>
+                <TextInput
+                  style={styles.formInput}
+                  placeholder="e.g. 34.8"
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="numeric"
+                  value={readingTemp}
+                  onChangeText={setReadingTemp}
+                />
               </View>
 
               <View style={styles.formGroup}>
