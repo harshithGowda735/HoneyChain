@@ -127,6 +127,37 @@ function testPublicQrAllowlistSanitization() {
   console.log('✅ testPublicQrAllowlistSanitization passed');
 }
 
+function testWeightChartRealDataContracts() {
+  const apiarySrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'pages', 'ApiaryPage.jsx'),
+    'utf-8'
+  );
+  const chartSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'telemetry', 'HiveWeightTrendChart.jsx'),
+    'utf-8'
+  );
+
+  assert(
+    !/DEMO_GROWING_READINGS/.test(apiarySrc),
+    'ApiaryPage.jsx must not inject hardcoded DEMO_GROWING_READINGS into the weight graph'
+  );
+  assert(
+    /subscribeToHiveReadings/.test(apiarySrc),
+    'ApiaryPage.jsx must subscribe to real-time Firestore hive readings'
+  );
+  assert(
+    /typeof r\.weight === 'number' && !isNaN\(r\.weight\) && r\.weight > 0/.test(chartSrc),
+    'HiveWeightTrendChart.jsx must only plot calibrated positive kg weights on the kg axis'
+  );
+  assert(
+    /raw ADC counts/.test(chartSrc),
+    'HiveWeightTrendChart.jsx must label uncalibrated rawLoadCell readings as raw ADC counts'
+  );
+
+  console.log('✅ testWeightChartRealDataContracts passed');
+}
+
 testSensorServiceSourceContracts();
 testListenerLifecycleSimulation();
 testPublicQrAllowlistSanitization();
+testWeightChartRealDataContracts();

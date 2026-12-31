@@ -506,7 +506,7 @@ export function HomePage({
                 }}
               >
                 <Text style={styles.sensorMetricLabel}>Load Cell Raw Reading</Text>
-                <Text style={styles.sensorMetricValue}>{stats.latestRawLoadCell}</Text>
+                <Text style={styles.sensorMetricValue}>{stats.latestRawLoadCell} raw ADC counts</Text>
               </View>
             )}
           </View>

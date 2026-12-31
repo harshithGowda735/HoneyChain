@@ -30,7 +30,6 @@ import {
   getRecentHiveReadings,
   subscribeToHiveReadings,
 } from '../services/sensorService';
-import { DEMO_GROWING_READINGS } from '../data/demoShowcaseData';
 import { saveHiveMaintenance, getHiveMaintenanceStatus } from '../services/maintenanceService';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -72,11 +71,7 @@ export function ApiaryPage({
   React.useEffect(() => {
     let isMounted = true;
     let unsubscribe = () => {};
-    if (selectedHive?.isDemo) {
-      Promise.resolve().then(() => {
-        if (isMounted) setSelectedHiveReadings(DEMO_GROWING_READINGS);
-      });
-    } else if (selectedHive?.id && user?.uid) {
+    if (selectedHive?.id && user?.uid) {
       getRecentHiveReadings(selectedHive.id, user.uid, 50).then((list) => {
         if (isMounted) {
           if (list.length === 0 && (typeof selectedHive.weight === 'number' || typeof selectedHive.latestWeight === 'number')) {
@@ -85,6 +80,7 @@ export function ApiaryPage({
                 weight: selectedHive.weight ?? selectedHive.latestWeight,
                 temperature: selectedHive.temperature,
                 humidity: selectedHive.humidity,
+                rawLoadCell: selectedHive.rawLoadCell,
                 recordedAt: selectedHive.updatedAt || selectedHive.createdAt,
               },
             ]);
@@ -681,7 +677,7 @@ export function ApiaryPage({
                     return (
                       <View style={[styles.detailStatBox, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.md, marginBottom: spacing.md }]}>
                         <Text style={styles.detailStatLabel}>Load Cell Raw Reading</Text>
-                        <Text style={styles.detailStatValue}>{Math.round(rawVal)}</Text>
+                        <Text style={styles.detailStatValue}>{Math.round(rawVal)} raw ADC counts</Text>
                       </View>
                     );
                   })()}
