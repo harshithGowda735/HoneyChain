@@ -432,6 +432,28 @@ async function main() {
     );
   });
 
+  await testScenario('Regression: HC-ESP32-001 paired to two hives rejects with 409 and writes to neither hive', async () => {
+    const mockDb = createMockFirestore({
+      hives: [
+        { id: 'hive_1798693630817', data: { name: 'Cauvery', sensorDeviceId: 'HC-ESP32-001' } },
+        { id: 'hive_1798694763618', data: { name: 'Duplicate Hive', sensorDeviceId: 'HC-ESP32-001' } },
+      ],
+      readings: {},
+    });
+
+    await assert.rejects(
+      async () => {
+        await processTelemetryIngestion(
+          { deviceId: 'HC-ESP32-001', temperature: 23.94, rawLoadCell: 494324 },
+          mockDb
+        );
+      },
+      (err: any) => err instanceof AmbiguousDeviceMappingError && err.statusCode === 409
+    );
+
+    assert.strictEqual(mockDb._getCommittedBatches().length, 0, 'Ambiguous mapping must never write telemetry to either hive');
+  });
+
   await testScenario('Rejects duplicate timestamp (409)', async () => {
     const readingTime = new Date(Date.now() - 15 * 60 * 1000); // 15 mins ago
     const mockDb = createMockFirestore({
