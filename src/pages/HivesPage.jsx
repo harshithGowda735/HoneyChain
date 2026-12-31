@@ -18,7 +18,7 @@ import HiveCard from '../components/hives/HiveCard';
 import StatusBadge from '../components/common/StatusBadge';
 import EmptyState from '../components/common/EmptyState';
 import AppButton from '../components/common/AppButton';
-import { formatTemperature, formatHumidity, formatWeight, formatBattery } from '../utils/formatSensorValue';
+import { formatTemperature, formatWeight, formatBattery } from '../utils/formatSensorValue';
 import { formatDate } from '../utils/formatDate';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -70,7 +70,6 @@ export function HivesPage({
 
   // Reading Form State
   const [readingTemp, setReadingTemp] = useState('');
-  const [readingHumidity, setReadingHumidity] = useState('');
   const [readingWeight, setReadingWeight] = useState('');
   const [readingNotes, setReadingNotes] = useState('');
   const [isSubmittingReading, setIsSubmittingReading] = useState(false);
@@ -188,7 +187,6 @@ export function HivesPage({
     try {
       const payload = {
         temperature: readingTemp ? Number(readingTemp) : null,
-        humidity: readingHumidity ? Number(readingHumidity) : null,
         weight: readingWeight ? Number(readingWeight) : null,
         source: 'manual',
         notes: readingNotes.trim(),
@@ -198,7 +196,6 @@ export function HivesPage({
         await onAddReading(selectedHive.id, payload);
       }
       setReadingTemp('');
-      setReadingHumidity('');
       setReadingWeight('');
       setReadingNotes('');
       setReadingModalVisible(false);
@@ -392,18 +389,6 @@ export function HivesPage({
                     </Text>
                     <Text style={styles.metricSub}>
                       {typeof selectedHive.temperature === 'number' ? 'Recorded' : 'Awaiting sensor'}
-                    </Text>
-                  </View>
-
-                  <View style={styles.metricCard}>
-                    <Text style={styles.metricLabel}>Humidity</Text>
-                    <Text style={[styles.metricBigValue, { color: colors.sensor.humidity }]}>
-                      {typeof selectedHive.humidity === 'number'
-                        ? formatHumidity(selectedHive.humidity)
-                        : '--'}
-                    </Text>
-                    <Text style={styles.metricSub}>
-                      {typeof selectedHive.humidity === 'number' ? 'Recorded' : 'Awaiting sensor'}
                     </Text>
                   </View>
 
@@ -666,7 +651,7 @@ export function HivesPage({
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.modalTitle}>Record Inspection Reading</Text>
-                <Text style={styles.modalSubtitle}>Save manual temperature/humidity measurements</Text>
+                <Text style={styles.modalSubtitle}>Save manual temperature and weight measurements</Text>
               </View>
               <TouchableOpacity
                 onPress={() => setReadingModalVisible(false)}
@@ -686,18 +671,6 @@ export function HivesPage({
                   keyboardType="numeric"
                   value={readingTemp}
                   onChangeText={setReadingTemp}
-                />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Relative Humidity (%)</Text>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="e.g. 58"
-                  placeholderTextColor={colors.textMuted}
-                  keyboardType="numeric"
-                  value={readingHumidity}
-                  onChangeText={setReadingHumidity}
                 />
               </View>
 

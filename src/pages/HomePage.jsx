@@ -476,21 +476,6 @@ export function HomePage({
                   <Text style={styles.sensorMetricLabel}>{t('avgTemperature')}</Text>
                 </View>
               </View>
-
-              <View style={styles.sensorMetricDivider} />
-
-              {/* Colony Relative Humidity */}
-              <View style={styles.sensorMetric}>
-                <View style={[styles.metricIconWrap, { backgroundColor: '#EAF3F6' }]}>
-                  <Ionicons name="water-outline" size={18} color={colors.sensor.humidity} />
-                </View>
-                <View>
-                  <Text style={styles.sensorMetricValue}>
-                    {stats?.avgHumidity ? `${stats.avgHumidity} %` : '-- %'}
-                  </Text>
-                  <Text style={styles.sensorMetricLabel}>{t('avgHumidity')}</Text>
-                </View>
-              </View>
             </View>
 
             {typeof stats?.latestRawLoadCell === 'number' && (
