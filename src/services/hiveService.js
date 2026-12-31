@@ -184,7 +184,7 @@ export async function createHive(uid, hiveData) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       }),
-      1200
+      8000
     ).catch((err) => {
       console.log('[HiveService] Hive saved locally (cloud deferred):', err?.message);
     });
@@ -226,7 +226,7 @@ export async function updateHive(hiveId, uid, hiveData) {
   safeData.updatedAt = serverTimestamp();
 
   if (auth.currentUser && auth.currentUser.uid === uid) {
-    withTimeout(updateDoc(doc(db, 'hives', hiveId), safeData), 1200).catch((err) => {
+    withTimeout(updateDoc(doc(db, 'hives', hiveId), safeData), 8000).catch((err) => {
       console.log('[HiveService] Hive updated locally (cloud deferred):', err?.message);
     });
   }
