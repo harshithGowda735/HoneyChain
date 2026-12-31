@@ -137,6 +137,21 @@ export async function createHive(uid, hiveData) {
     throw new Error('Hive yard/location is required.');
   }
 
+  const normalizedDeviceId = hiveData.sensorDeviceId
+    ? String(hiveData.sensorDeviceId).trim()
+    : null;
+  const localHives = await getLocalHives(uid);
+  if (normalizedDeviceId) {
+    const conflict = localHives.find(
+      (h) => String(h.sensorDeviceId || h.deviceId || '').trim() === normalizedDeviceId
+    );
+    if (conflict) {
+      throw new Error(
+        `Device '${normalizedDeviceId}' is already paired with hive '${conflict.name || conflict.id}'. Unpair it first before pairing to another hive.`
+      );
+    }
+  }
+
   const newId = `hive_${Date.now()}`;
   const newHive = {
     id: newId,
@@ -149,7 +164,7 @@ export async function createHive(uid, hiveData) {
     notes: hiveData.notes || '',
     framesCount: Number(hiveData.framesCount) || 10,
     honeySuperCount: Number(hiveData.honeySuperCount) || 1,
-    sensorDeviceId: hiveData.sensorDeviceId || null,
+    sensorDeviceId: normalizedDeviceId,
     temperature: hiveData.temperature ?? null,
     humidity: hiveData.humidity ?? null,
     weight: hiveData.weight ?? null,
@@ -158,7 +173,6 @@ export async function createHive(uid, hiveData) {
   };
 
   // 1. Save to local storage immediately
-  const localHives = await getLocalHives(uid);
   const updatedLocal = [newHive, ...localHives];
   await saveLocalHives(uid, updatedLocal);
 
@@ -182,8 +196,23 @@ export async function createHive(uid, hiveData) {
 export async function updateHive(hiveId, uid, hiveData) {
   if (!hiveId || !uid) throw new Error('Hive ID and User ID are required.');
 
-  // 1. Update local cache immediately
+  // 1. Prevent duplicate sensorDeviceId pairing across hives
   const localHives = await getLocalHives(uid);
+  if (hiveData.sensorDeviceId) {
+    const normalizedDeviceId = String(hiveData.sensorDeviceId).trim();
+    const conflict = localHives.find(
+      (h) =>
+        h.id !== hiveId &&
+        String(h.sensorDeviceId || h.deviceId || '').trim() === normalizedDeviceId
+    );
+    if (conflict) {
+      throw new Error(
+        `Device '${normalizedDeviceId}' is already paired with hive '${conflict.name || conflict.id}'. Unpair it first before pairing to another hive.`
+      );
+    }
+  }
+
+  // 2. Update local cache immediately
   const updatedLocal = localHives.map((h) =>
     h.id === hiveId ? { ...h, ...hiveData, updatedAt: new Date().toISOString() } : h
   );
