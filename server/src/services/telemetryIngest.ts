@@ -102,6 +102,7 @@ export interface ValidatedTelemetryData {
   deviceId: string;
   temperature: number;
   weight?: number;
+  rawLoadCell?: number;
   recordedAt: Date;
   humidity?: number;
   batteryLevel?: number;
@@ -150,6 +151,19 @@ export function validateTelemetryPayload(raw: any): ValidatedTelemetryData {
       throw new TelemetryValidationError(`Weight ${raw.weight} kg is outside the realistic hive scale range (0.0 kg to 250.0 kg).`);
     }
     weight = raw.weight;
+  }
+
+  // 3b. Raw HX711 Load Cell ADC reading (optional, unitless signed 24-bit integer)
+  let rawLoadCell: number | undefined;
+  if (raw.rawLoadCell !== undefined && raw.rawLoadCell !== null) {
+    if (
+      typeof raw.rawLoadCell !== 'number' ||
+      Number.isNaN(raw.rawLoadCell) ||
+      !Number.isFinite(raw.rawLoadCell)
+    ) {
+      throw new TelemetryValidationError('Invalid rawLoadCell value: must be a finite number.');
+    }
+    rawLoadCell = Math.round(raw.rawLoadCell);
   }
 
   // 4. Humidity (optional)
@@ -201,6 +215,7 @@ export function validateTelemetryPayload(raw: any): ValidatedTelemetryData {
     deviceId,
     temperature: Number(raw.temperature.toFixed(2)),
     ...(weight !== undefined ? { weight: Number(weight.toFixed(2)) } : {}),
+    ...(rawLoadCell !== undefined ? { rawLoadCell } : {}),
     recordedAt,
     ...(humidity !== undefined ? { humidity: Number(humidity.toFixed(1)) } : {}),
     ...(batteryLevel !== undefined ? { batteryLevel: Math.round(batteryLevel) } : {}),
@@ -320,6 +335,7 @@ export async function processTelemetryIngestion(
       id: readingRef.id,
       temperature: validated.temperature,
       weight: validated.weight !== undefined ? validated.weight : null,
+      rawLoadCell: validated.rawLoadCell !== undefined ? validated.rawLoadCell : null,
       humidity: validated.humidity !== undefined ? validated.humidity : null,
       batteryLevel: validated.batteryLevel !== undefined ? validated.batteryLevel : null,
       source: 'esp32',
@@ -340,6 +356,11 @@ export async function processTelemetryIngestion(
     // Only update weight if supplied by hardware (never overwrite existing weight with null/0)
     if (validated.weight !== undefined) {
       hiveUpdateData.weight = validated.weight;
+    }
+
+    // Update raw HX711 ADC count if supplied (never labeled as kg/grams)
+    if (validated.rawLoadCell !== undefined) {
+      hiveUpdateData.rawLoadCell = validated.rawLoadCell;
     }
 
     // Only update humidity if supplied by hardware
@@ -365,6 +386,7 @@ export async function processTelemetryIngestion(
     metrics: {
       temperature: validated.temperature,
       ...(validated.weight !== undefined ? { weight: validated.weight } : {}),
+      ...(validated.rawLoadCell !== undefined ? { rawLoadCell: validated.rawLoadCell } : {}),
       ...(validated.humidity !== undefined ? { humidity: validated.humidity } : {}),
       ...(validated.batteryLevel !== undefined ? { batteryLevel: validated.batteryLevel } : {}),
     },

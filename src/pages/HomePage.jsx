@@ -492,6 +492,23 @@ export function HomePage({
                 </View>
               </View>
             </View>
+
+            {typeof stats?.latestRawLoadCell === 'number' && (
+              <View
+                style={{
+                  marginTop: spacing.sm,
+                  paddingTop: spacing.sm,
+                  borderTopWidth: 1,
+                  borderTopColor: colors.surfaceBorder,
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={styles.sensorMetricLabel}>Load Cell Raw Reading</Text>
+                <Text style={styles.sensorMetricValue}>{stats.latestRawLoadCell}</Text>
+              </View>
+            )}
           </View>
         ) : (
           <View style={styles.sensorNoticeCard}>

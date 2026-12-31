@@ -357,6 +357,36 @@ async function main() {
     assert.strictEqual(res.batteryLevel, 92);
   });
 
+  await testScenario('Accepts rawLoadCell without calibrated weight and rejects non-numeric rawLoadCell', () => {
+    const res = validateTelemetryPayload({
+      deviceId: 'HC-ESP32-001',
+      temperature: 34.4,
+      rawLoadCell: 142850,
+    });
+    assert.strictEqual(res.temperature, 34.4);
+    assert.strictEqual(res.weight, undefined);
+    assert.strictEqual(res.rawLoadCell, 142850);
+
+    assert.throws(
+      () => validateTelemetryPayload({ deviceId: 'HC-ESP32-001', temperature: 34.4, rawLoadCell: 'bad' }),
+      (err: any) => err instanceof TelemetryValidationError
+    );
+  });
+
+  await testScenario('Persists rawLoadCell to Firestore reading and hive without setting calibrated weight', async () => {
+    const mockDb = createMockFirestore({
+      hives: [{ id: 'hive_raw', data: { name: 'Raw Scale Hive', sensorDeviceId: 'HC-ESP32-001' } }],
+      readings: {},
+    });
+    const result = await processTelemetryIngestion(
+      { deviceId: 'HC-ESP32-001', temperature: 33.8, rawLoadCell: -12450 },
+      mockDb
+    );
+    assert.strictEqual(result.success, true);
+    assert.strictEqual(result.metrics.rawLoadCell, -12450);
+    assert.strictEqual(result.metrics.weight, undefined);
+  });
+
   // 3. Firestore Ingestion Logic Tests
   console.log('\n--- 3. Firestore Ingestion & Device Pairing Logic ---');
 

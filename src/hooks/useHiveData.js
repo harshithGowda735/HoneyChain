@@ -149,6 +149,9 @@ export function useHiveData() {
     const hivesWithWeight = realSensorHives.filter(
       (h) => (typeof h.weight === 'number' && h.weight > 0) || (typeof h.latestWeight === 'number' && h.latestWeight > 0)
     );
+    const hivesWithRawLoadCell = realSensorHives.filter(
+      (h) => typeof h.rawLoadCell === 'number' && Number.isFinite(h.rawLoadCell)
+    );
 
     const avgTemp = hivesWithTemp.length > 0
       ? (hivesWithTemp.reduce((acc, h) => acc + h.temperature, 0) / hivesWithTemp.length).toFixed(1)
@@ -165,6 +168,10 @@ export function useHiveData() {
         ).toFixed(1)
       : null;
 
+    const latestRawLoadCell = hivesWithRawLoadCell.length > 0
+      ? Math.round(hivesWithRawLoadCell[0].rawLoadCell)
+      : null;
+
     const totalQuantityKg = displayBatches
       .reduce((acc, b) => acc + (Number(b.quantity) || 0), 0)
       .toFixed(1);
@@ -177,9 +184,14 @@ export function useHiveData() {
       avgTemperature: avgTemp,
       avgHumidity: avgHumidity,
       avgWeight: avgWeight,
+      latestRawLoadCell: latestRawLoadCell,
       totalHarvestedKg: totalQuantityKg,
       activeBatchesCount: displayBatches.length,
-      hasSensorReadings: hivesWithTemp.length > 0 || hivesWithHumidity.length > 0 || hivesWithWeight.length > 0,
+      hasSensorReadings:
+        hivesWithTemp.length > 0 ||
+        hivesWithHumidity.length > 0 ||
+        hivesWithWeight.length > 0 ||
+        hivesWithRawLoadCell.length > 0,
       hasWeightReadings: hivesWithWeight.length > 0,
     };
   }, [displayHives, displayBatches]);
