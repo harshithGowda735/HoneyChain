@@ -22,6 +22,7 @@ import {
 import {
   addHiveReading as addHiveReadingDoc,
   getRecentHiveReadings,
+  isHiveSensorLive,
 } from '../services/sensorService';
 import {
   DEMO_HARVESTED_BATCH,
@@ -42,6 +43,15 @@ export function useHiveData() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [telemetryNowMs, setTelemetryNowMs] = useState(() => Date.now());
+
+  // Re-evaluate ESP32 live/offline status every 10s so disconnected devices clear automatically
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTelemetryNowMs(Date.now());
+    }, 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Hive filtering state
   const [hiveSearchQuery, setHiveSearchQuery] = useState('');
@@ -168,9 +178,9 @@ export function useHiveData() {
     const attention = displayHives.filter((h) => h.status === 'attention').length;
     const critical = displayHives.filter((h) => h.status === 'critical').length;
 
-    // Real sensor telemetry: calculate averages ONLY from non-demo hives with a paired sensorDeviceId
+    // Real sensor telemetry: only include non-demo hives with a currently LIVE paired sensor
     const realSensorHives = displayHives.filter(
-      (h) => !h.isDemo && Boolean(String(h.sensorDeviceId || h.deviceId || '').trim())
+      (h) => isHiveSensorLive(h, telemetryNowMs)
     );
     const hivesWithTemp = realSensorHives.filter((h) => typeof h.temperature === 'number');
     const hivesWithHumidity = realSensorHives.filter((h) => typeof h.humidity === 'number');
@@ -222,7 +232,7 @@ export function useHiveData() {
         hivesWithRawLoadCell.length > 0,
       hasWeightReadings: hivesWithWeight.length > 0,
     };
-  }, [displayHives, displayBatches]);
+  }, [displayHives, displayBatches, telemetryNowMs]);
 
   // Filtered Hives List
   const filteredHives = useMemo(() => {

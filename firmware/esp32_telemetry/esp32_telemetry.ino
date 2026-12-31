@@ -475,6 +475,7 @@ void setup() {
   Serial.println("[INIT] Initializing DS18B20...");
 
   tempSensor.begin();
+  tempSensor.setResolution(10); // 10-bit (0.25C) = ~187ms fast conversion
 
   int deviceCount = tempSensor.getDeviceCount();
 

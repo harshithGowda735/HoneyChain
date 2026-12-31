@@ -7,11 +7,12 @@ import AppCard from '../common/AppCard';
 import StatusBadge from '../common/StatusBadge';
 import { formatTemperature, formatWeight } from '../../utils/formatSensorValue';
 import { getHiveMaintenanceStatus } from '../../services/maintenanceService';
+import { isHiveSensorLive } from '../../services/sensorService';
 
 export function HiveCard({ hive, onPress }) {
   if (!hive) return null;
 
-  const hasPairedSensor = Boolean(String(hive.sensorDeviceId || hive.deviceId || '').trim());
+  const hasPairedSensor = isHiveSensorLive(hive);
   const hasTemp = hasPairedSensor && typeof hive.temperature === 'number';
   const hasWeight = hasPairedSensor && typeof hive.weight === 'number';
 
