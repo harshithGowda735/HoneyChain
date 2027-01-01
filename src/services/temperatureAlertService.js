@@ -19,10 +19,10 @@ const TEMP_STATE_STORAGE_KEY_PREFIX = '@honeychain_temp_states_';
  * This 1.5°C–2.5°C hysteresis margin prevents flapping notifications caused by normal sensor jitter.
  */
 export const DEFAULT_TEMP_CONFIG = {
-  highThreshold: 28.0,
-  highRecoveryThreshold: 26.5,
-  lowThreshold: 18.0,
-  lowRecoveryThreshold: 20.0,
+  highThreshold: 35.0,
+  highRecoveryThreshold: 33.8,
+  lowThreshold: 32.0,
+  lowRecoveryThreshold: 33.0,
   staleReadingMaxHours: 24,
 };
 
@@ -70,7 +70,7 @@ export function evaluateTemperatureTransition(currentState, temperature, config 
   // 2. Evaluate State Transitions with Hysteresis
   switch (effectiveState) {
     case TEMP_STATES.NORMAL: {
-      if (temperature >= cfg.highThreshold) {
+      if (temperature > cfg.highThreshold) {
         return {
           nextState: TEMP_STATES.HIGH,
           transition: 'NORMAL_TO_HIGH',
@@ -80,12 +80,12 @@ export function evaluateTemperatureTransition(currentState, temperature, config 
           message: `Elevated internal temperature (${temperature.toFixed(1)}°C) detected. Threshold: ${cfg.highThreshold}°C. Please inspect hive shade and entrance ventilation.`,
         };
       }
-      if (temperature <= cfg.lowThreshold) {
+      if (temperature < cfg.lowThreshold) {
         return {
           nextState: TEMP_STATES.LOW,
           transition: 'NORMAL_TO_LOW',
           type: 'temp_low',
-          severity: 'warning',
+          severity: 'critical',
           title: 'Low Temperature Alert',
           message: `Low internal temperature (${temperature.toFixed(1)}°C) detected. Threshold: ${cfg.lowThreshold}°C. Check cluster strength and reduce entrance size.`,
         };
@@ -137,7 +137,7 @@ export function evaluateTemperatureTransition(currentState, temperature, config 
     case TEMP_STATES.UNKNOWN:
     default: {
       // Baseline initialization
-      if (temperature >= cfg.highThreshold) {
+      if (temperature > cfg.highThreshold) {
         return {
           nextState: TEMP_STATES.HIGH,
           transition: 'INIT_HIGH',
@@ -147,12 +147,12 @@ export function evaluateTemperatureTransition(currentState, temperature, config 
           message: `Elevated internal temperature (${temperature.toFixed(1)}°C) detected on initial reading. Threshold: ${cfg.highThreshold}°C.`,
         };
       }
-      if (temperature <= cfg.lowThreshold) {
+      if (temperature < cfg.lowThreshold) {
         return {
           nextState: TEMP_STATES.LOW,
           transition: 'INIT_LOW',
           type: 'temp_low',
-          severity: 'warning',
+          severity: 'critical',
           title: 'Low Temperature Alert',
           message: `Low internal temperature (${temperature.toFixed(1)}°C) detected on initial reading. Threshold: ${cfg.lowThreshold}°C.`,
         };

@@ -35,11 +35,10 @@
 #define PIN_HX711_SCK      19    // HX711 SCK serial clock pin
 
 // --- HX711 Load Cell Calibration ---
-// NOTE: Run `firmware/hx711_calibration/hx711_calibration.ino` with a known weight
-// (e.g. 5.0 kg) and paste the printed factor and tare offset below.
+// Verified physical calibration for the single bar-shaped load cell (kg output).
 // Keep HX711_AUTO_TARE_ON_BOOT false in field deployments so reboots never zero a loaded hive.
-#define HX711_CALIBRATION_FACTOR 2280.0f
-#define HX711_TARE_OFFSET        0L
+#define HX711_CALIBRATION_FACTOR -208996.672f
+#define HX711_TARE_OFFSET        518120L
 #define HX711_AUTO_TARE_ON_BOOT  false
 
 // --- Telemetry Reporting Interval (30 seconds) ---

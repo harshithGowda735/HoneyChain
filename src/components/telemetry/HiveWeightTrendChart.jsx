@@ -40,10 +40,10 @@ export function HiveWeightTrendChart({
   const [selectedRange, setSelectedRange] = useState('30d');
   const [referenceNow] = useState(() => Date.now());
 
-  // 1. Filter genuine positive readings and sort chronologically
+  // 1. Filter genuine calibrated readings (>= 0 kg) and sort chronologically
   const validReadings = useMemo(() => {
     return readings
-      .filter((r) => typeof r.weight === 'number' && !isNaN(r.weight) && r.weight > 0)
+      .filter((r) => typeof r.weight === 'number' && !isNaN(r.weight) && r.weight >= 0)
       .map((r) => {
         let ts = 0;
         if (r.recordedAt?.toMillis) {
@@ -225,7 +225,9 @@ export function HiveWeightTrendChart({
           <View style={styles.priceRow}>
             <Text style={styles.latestPriceText}>
               {marketAnalysis.latestWeight !== undefined
-                ? `${marketAnalysis.latestWeight.toFixed(1)}`
+                ? marketAnalysis.latestWeight < 1
+                  ? `${marketAnalysis.latestWeight.toFixed(2)}`
+                  : `${marketAnalysis.latestWeight.toFixed(1)}`
                 : '--'}
             </Text>
             <Text style={styles.priceUnit}>kg</Text>
@@ -424,8 +426,8 @@ export function HiveWeightTrendChart({
         </View>
       )}
 
-      {/* Separate Raw HX711 Load-Cell Telemetry (never plotted on kg axis) */}
-      {latestRawReading && (
+      {/* Separate Raw HX711 Load-Cell Telemetry (only shown when no calibrated kg readings exist) */}
+      {validReadings.length === 0 && latestRawReading && (
         <View
           style={{
             marginTop: spacing.sm,
