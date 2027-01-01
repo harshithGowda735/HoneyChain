@@ -146,8 +146,8 @@ function testWeightChartRealDataContracts() {
     'ApiaryPage.jsx must subscribe to real-time Firestore hive readings'
   );
   assert(
-    /typeof r\.weight === 'number' && !isNaN\(r\.weight\) && r\.weight > 0/.test(chartSrc),
-    'HiveWeightTrendChart.jsx must only plot calibrated positive kg weights on the kg axis'
+    /typeof r\.weight === 'number' && !isNaN\(r\.weight\) && r\.weight >= 0/.test(chartSrc),
+    'HiveWeightTrendChart.jsx must only plot calibrated non-negative kg weights on the kg axis'
   );
   assert(
     /raw ADC counts/.test(chartSrc),

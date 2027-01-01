@@ -16,7 +16,7 @@ export function HiveCard({ hive, onPress }) {
   const hasTemp = hasPairedSensor && typeof hive.temperature === 'number';
   const hasWeight = hasPairedSensor && typeof hive.weight === 'number';
 
-  const isTempCritical = hasTemp && (hive.temperature >= 28.0 || hive.temperature <= 18.0);
+  const isTempCritical = hasTemp && (hive.temperature > 35.0 || hive.temperature < 32.0);
   const maintenance = getHiveMaintenanceStatus(hive);
 
   return (
@@ -91,7 +91,7 @@ export function HiveCard({ hive, onPress }) {
         </View>
       </View>
 
-      {hasPairedSensor && typeof hive.rawLoadCell === 'number' && (
+      {hasPairedSensor && !hasWeight && typeof hive.rawLoadCell === 'number' && (
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: spacing.xs, paddingHorizontal: spacing.xs }}>
           <Text style={styles.telemetryLabel}>Load Cell Raw Reading</Text>
           <Text style={[styles.telemetryValue, { fontSize: typography.size.sm }]}>{Math.round(hive.rawLoadCell)}</Text>
@@ -204,7 +204,7 @@ const styles = StyleSheet.create({
     fontWeight: typography.weight.medium,
   },
   telemetryValue: {
-    fontSize: typography.size.md,
+    fontSize: typography.size.lg + 2,
     fontWeight: typography.weight.bold,
     color: colors.textPrimary,
   },

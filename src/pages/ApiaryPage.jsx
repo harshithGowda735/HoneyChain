@@ -655,6 +655,7 @@ export function ApiaryPage({
                   />
 
                   {(() => {
+                    if (typeof selectedHive.weight === 'number') return null;
                     const readingWithRaw = selectedHiveReadings.find(
                       (r) => typeof r?.rawLoadCell === 'number' && Number.isFinite(r.rawLoadCell)
                     );

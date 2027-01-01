@@ -6,10 +6,10 @@ const assert = require('assert');
 
 // Replicate pure logic under test
 const DEFAULT_TEMP_CONFIG = {
-  highThreshold: 28.0,
-  highRecoveryThreshold: 26.5,
-  lowThreshold: 18.0,
-  lowRecoveryThreshold: 20.0,
+  highThreshold: 35.0,
+  highRecoveryThreshold: 33.8,
+  lowThreshold: 32.0,
+  lowRecoveryThreshold: 33.0,
   staleReadingMaxHours: 24,
 };
 
@@ -39,7 +39,7 @@ function evaluateTemperatureTransition(currentState, temperature, config = DEFAU
 
   switch (effectiveState) {
     case TEMP_STATES.NORMAL: {
-      if (temperature >= cfg.highThreshold) {
+      if (temperature > cfg.highThreshold) {
         return {
           nextState: TEMP_STATES.HIGH,
           transition: 'NORMAL_TO_HIGH',
@@ -48,12 +48,12 @@ function evaluateTemperatureTransition(currentState, temperature, config = DEFAU
           title: 'High Temperature Alert',
         };
       }
-      if (temperature <= cfg.lowThreshold) {
+      if (temperature < cfg.lowThreshold) {
         return {
           nextState: TEMP_STATES.LOW,
           transition: 'NORMAL_TO_LOW',
           type: 'temp_low',
-          severity: 'warning',
+          severity: 'critical',
           title: 'Low Temperature Alert',
         };
       }
@@ -141,80 +141,80 @@ function runTests() {
   }
 
   // 1. Normal state tests
-  test('NORMAL with 26.0°C stays NORMAL with no transition', () => {
-    const res = evaluateTemperatureTransition('NORMAL', 26.0);
+  test('NORMAL with 33.5°C stays NORMAL with no transition', () => {
+    const res = evaluateTemperatureTransition('NORMAL', 33.5);
     assert.strictEqual(res.nextState, 'NORMAL');
     assert.strictEqual(res.transition, null);
   });
 
-  // 2. High threshold transition
-  test('NORMAL with 28.0°C triggers NORMAL_TO_HIGH critical alert', () => {
-    const res = evaluateTemperatureTransition('NORMAL', 28.0);
+  // 2. High threshold transition (> 35.0°C)
+  test('NORMAL with 35.5°C triggers NORMAL_TO_HIGH critical alert', () => {
+    const res = evaluateTemperatureTransition('NORMAL', 35.5);
     assert.strictEqual(res.nextState, 'HIGH');
     assert.strictEqual(res.transition, 'NORMAL_TO_HIGH');
     assert.strictEqual(res.severity, 'critical');
     assert.strictEqual(res.type, 'temp_high');
   });
 
-  test('NORMAL with 31.5°C triggers NORMAL_TO_HIGH critical alert', () => {
-    const res = evaluateTemperatureTransition('NORMAL', 31.5);
+  test('NORMAL with 37.0°C triggers NORMAL_TO_HIGH critical alert', () => {
+    const res = evaluateTemperatureTransition('NORMAL', 37.0);
     assert.strictEqual(res.nextState, 'HIGH');
     assert.strictEqual(res.transition, 'NORMAL_TO_HIGH');
   });
 
   // 3. Deduplication in HIGH state
-  test('HIGH with 29.5°C stays HIGH with NO duplicate transition', () => {
-    const res = evaluateTemperatureTransition('HIGH', 29.5);
+  test('HIGH with 36.2°C stays HIGH with NO duplicate transition', () => {
+    const res = evaluateTemperatureTransition('HIGH', 36.2);
     assert.strictEqual(res.nextState, 'HIGH');
     assert.strictEqual(res.transition, null);
   });
 
-  test('HIGH with 27.2°C stays HIGH (within 1.5°C hysteresis margin, no recovery)', () => {
-    const res = evaluateTemperatureTransition('HIGH', 27.2);
+  test('HIGH with 34.2°C stays HIGH (within hysteresis margin, no recovery)', () => {
+    const res = evaluateTemperatureTransition('HIGH', 34.2);
     assert.strictEqual(res.nextState, 'HIGH');
     assert.strictEqual(res.transition, null);
   });
 
   // 4. Recovery from HIGH
-  test('HIGH with 26.5°C cools past hysteresis and triggers HIGH_TO_NORMAL recovery', () => {
-    const res = evaluateTemperatureTransition('HIGH', 26.5);
+  test('HIGH with 33.5°C cools past hysteresis and triggers HIGH_TO_NORMAL recovery', () => {
+    const res = evaluateTemperatureTransition('HIGH', 33.5);
     assert.strictEqual(res.nextState, 'NORMAL');
     assert.strictEqual(res.transition, 'HIGH_TO_NORMAL');
     assert.strictEqual(res.type, 'temp_recovered');
     assert.strictEqual(res.severity, 'success');
   });
 
-  test('HIGH with 25.0°C triggers HIGH_TO_NORMAL recovery', () => {
-    const res = evaluateTemperatureTransition('HIGH', 25.0);
+  test('HIGH with 33.0°C triggers HIGH_TO_NORMAL recovery', () => {
+    const res = evaluateTemperatureTransition('HIGH', 33.0);
     assert.strictEqual(res.nextState, 'NORMAL');
     assert.strictEqual(res.transition, 'HIGH_TO_NORMAL');
   });
 
-  // 5. Low threshold transition
-  test('NORMAL with 18.0°C triggers NORMAL_TO_LOW warning alert', () => {
-    const res = evaluateTemperatureTransition('NORMAL', 18.0);
+  // 5. Low threshold transition (< 32.0°C)
+  test('NORMAL with 31.0°C triggers NORMAL_TO_LOW critical alert', () => {
+    const res = evaluateTemperatureTransition('NORMAL', 31.0);
     assert.strictEqual(res.nextState, 'LOW');
     assert.strictEqual(res.transition, 'NORMAL_TO_LOW');
-    assert.strictEqual(res.severity, 'warning');
+    assert.strictEqual(res.severity, 'critical');
     assert.strictEqual(res.type, 'temp_low');
   });
 
   // 6. Deduplication in LOW state
-  test('LOW with 17.0°C stays LOW with NO duplicate transition', () => {
-    const res = evaluateTemperatureTransition('LOW', 17.0);
+  test('LOW with 30.5°C stays LOW with NO duplicate transition', () => {
+    const res = evaluateTemperatureTransition('LOW', 30.5);
     assert.strictEqual(res.nextState, 'LOW');
     assert.strictEqual(res.transition, null);
   });
 
-  test('LOW with 19.2°C stays LOW (within 2.0°C hysteresis margin, no recovery)', () => {
-    const res = evaluateTemperatureTransition('LOW', 19.2);
+  test('LOW with 32.4°C stays LOW (within hysteresis margin, no recovery)', () => {
+    const res = evaluateTemperatureTransition('LOW', 32.4);
     assert.strictEqual(res.nextState, 'LOW');
     assert.strictEqual(res.transition, null);
   });
 
   // 7. Recovery from LOW
-  test('LOW with 20.5°C warms past hysteresis and triggers LOW_TO_NORMAL recovery', () => {
-    const res = evaluateTemperatureTransition('LOW', 20.5);
+  test('LOW with 33.2°C warms past hysteresis and triggers LOW_TO_NORMAL recovery', () => {
+    const res = evaluateTemperatureTransition('LOW', 33.2);
     assert.strictEqual(res.nextState, 'NORMAL');
     assert.strictEqual(res.transition, 'LOW_TO_NORMAL');
     assert.strictEqual(res.type, 'temp_recovered');

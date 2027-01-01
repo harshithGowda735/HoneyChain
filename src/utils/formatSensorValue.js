@@ -21,7 +21,9 @@ export function formatHumidity(rh) {
 
 export function formatWeight(kg) {
   if (kg === null || kg === undefined) return '--';
-  return `${Number(kg).toFixed(1)} kg`;
+  const num = Number(kg);
+  if (!Number.isFinite(num)) return '--';
+  return `${num < 1 && num > 0 ? num.toFixed(2) : num.toFixed(1)} kg`;
 }
 
 export function formatBattery(pct) {

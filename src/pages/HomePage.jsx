@@ -52,9 +52,9 @@ export function HomePage({
   React.useEffect(() => {
     const realHives = hives.filter((h) => isHiveSensorLive(h));
     if (user?.uid && realHives.length > 0) {
-      // Clear acknowledgement once a hive cools back below recovery threshold (26.5°C)
+      // Clear acknowledgement once a hive returns to the normal brood nest band (33.0°C - 33.8°C)
       for (const h of realHives) {
-        if (typeof h.temperature === 'number' && h.temperature <= 26.5) {
+        if (typeof h.temperature === 'number' && h.temperature >= 33.0 && h.temperature <= 33.8) {
           acknowledgedCriticalHiveIds.delete(h.id);
         }
       }
@@ -67,14 +67,16 @@ export function HomePage({
         evaluateHivesTelemetry(user.uid, unacknowledgedHives)
           .then((alerts) => {
             const critical = Array.isArray(alerts)
-              ? alerts.find((a) => a.type === 'temp_high' || a.severity === 'critical')
+              ? alerts.find((a) => a.type === 'temp_high' || a.type === 'temp_low' || a.severity === 'critical')
               : null;
             if (critical && !acknowledgedCriticalHiveIds.has(critical.hiveId)) {
+              const isLow = critical.type === 'temp_low';
               playEmergencyBuzzer();
               setEmergencyAlert({
                 hiveId: critical.hiveId || null,
                 hiveName: critical.hiveName || 'Hive Colony',
                 temperature: critical.temperature,
+                isLow,
                 message: critical.message,
               });
             }
@@ -84,23 +86,28 @@ export function HomePage({
           );
       }
 
-      // Also pop up immediate in-app emergency alert + buzzer if an unacknowledged live hive crosses >= 28.0°C
+      // Also pop up immediate in-app emergency alert + buzzer if an unacknowledged live hive goes > 35.0°C or < 32.0°C
       for (const h of unacknowledgedHives) {
-        if (typeof h.temperature === 'number' && h.temperature >= 28.0) {
+        if (typeof h.temperature === 'number' && (h.temperature > 35.0 || h.temperature < 32.0)) {
           const prevTemp = alertedHiveTempsRef.current[h.id];
-          if (prevTemp === undefined || prevTemp < 28.0) {
+          const wasNormal = prevTemp === undefined || (prevTemp >= 32.0 && prevTemp <= 35.0);
+          if (wasNormal) {
+            const isLow = h.temperature < 32.0;
             alertedHiveTempsRef.current[h.id] = h.temperature;
             playEmergencyBuzzer();
             setEmergencyAlert({
               hiveId: h.id,
               hiveName: h.name || 'Hive Colony',
               temperature: h.temperature,
-              message: `Temperature rose above room threshold (28.0°C) to ${h.temperature.toFixed(1)}°C. Inspect shade & ventilation immediately.`,
+              isLow,
+              message: isLow
+                ? `Internal temperature dropped below 32.0°C to ${h.temperature.toFixed(1)}°C. Check cluster strength and reduce entrance.`
+                : `Internal temperature rose above 35.0°C to ${h.temperature.toFixed(1)}°C. Inspect shade & ventilation immediately.`,
             });
             break;
           }
           alertedHiveTempsRef.current[h.id] = h.temperature;
-        } else if (typeof h.temperature === 'number' && h.temperature <= 26.5) {
+        } else if (typeof h.temperature === 'number' && h.temperature >= 33.0 && h.temperature <= 33.8) {
           alertedHiveTempsRef.current[h.id] = h.temperature;
         }
       }
@@ -158,7 +165,7 @@ export function HomePage({
   // 3. Detect any Paired Sensor Hives in Active Alert or Needing Inspection
   const criticalTempHive = React.useMemo(() => {
     return pairedSensorColonies.find(
-      (h) => typeof h.temperature === 'number' && (h.temperature >= 28.0 || h.temperature <= 18.0)
+      (h) => typeof h.temperature === 'number' && (h.temperature > 35.0 || h.temperature < 32.0)
     );
   }, [pairedSensorColonies]);
 
@@ -282,7 +289,7 @@ export function HomePage({
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.criticalAlertTitle}>
-              {criticalTempHive.temperature >= 28.0 ? '🚨 High Temperature Emergency' : '❄️ Chilling Risk Alert'} — {criticalTempHive.name}
+              {criticalTempHive.temperature > 35.0 ? '🚨 High Temperature Emergency' : '❄️ Low Temperature Alert'} — {criticalTempHive.name}
             </Text>
             <Text style={styles.criticalAlertDesc}>
               Internal temp is {criticalTempHive.temperature.toFixed(1)}°C. Check ventilation and shade.
@@ -500,7 +507,7 @@ export function HomePage({
               </View>
             </View>
 
-            {typeof stats?.latestRawLoadCell === 'number' && (
+            {!stats?.avgWeight && typeof stats?.latestRawLoadCell === 'number' && (
               <View
                 style={{
                   marginTop: spacing.sm,
@@ -573,7 +580,9 @@ export function HomePage({
                 <Ionicons name="warning" size={32} color="#DC2626" />
               </View>
 
-              <Text style={styles.emergencyBadgeText}>HIGH HIVE TEMPERATURE</Text>
+              <Text style={styles.emergencyBadgeText}>
+                {emergencyAlert?.isLow ? 'LOW HIVE TEMPERATURE' : 'HIGH HIVE TEMPERATURE'}
+              </Text>
               <Text style={styles.emergencyHiveTitle}>{emergencyAlert?.hiveName}</Text>
 
               {typeof emergencyAlert?.temperature === 'number' && (
@@ -581,7 +590,9 @@ export function HomePage({
                   <Text style={styles.emergencyTempValue}>
                     {emergencyAlert.temperature.toFixed(1)}°C
                   </Text>
-                  <Text style={styles.emergencyTempLimit}>Threshold: 28.0°C</Text>
+                  <Text style={styles.emergencyTempLimit}>
+                    {emergencyAlert?.isLow ? 'Minimum Threshold: 32.0°C' : 'Maximum Threshold: 35.0°C'}
+                  </Text>
                 </View>
               )}
 
@@ -595,7 +606,7 @@ export function HomePage({
                       acknowledgedCriticalHiveIds.add(emergencyAlert.hiveId);
                     }
                     hives.forEach((h) => {
-                      if (typeof h.temperature === 'number' && h.temperature >= 28.0) {
+                      if (typeof h.temperature === 'number' && (h.temperature > 35.0 || h.temperature < 32.0)) {
                         acknowledgedCriticalHiveIds.add(h.id);
                       }
                     });
@@ -616,7 +627,7 @@ export function HomePage({
                       acknowledgedCriticalHiveIds.add(emergencyAlert.hiveId);
                     }
                     hives.forEach((h) => {
-                      if (typeof h.temperature === 'number' && h.temperature >= 28.0) {
+                      if (typeof h.temperature === 'number' && (h.temperature > 35.0 || h.temperature < 32.0)) {
                         acknowledgedCriticalHiveIds.add(h.id);
                       }
                     });
@@ -1110,9 +1121,9 @@ const styles = StyleSheet.create({
     gap: spacing.xs + 2,
   },
   metricIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1123,7 +1134,7 @@ const styles = StyleSheet.create({
     marginHorizontal: spacing.xs,
   },
   sensorMetricValue: {
-    fontSize: typography.size.sm + 1,
+    fontSize: typography.size.xl,
     fontWeight: typography.weight.bold,
     color: colors.textPrimary,
   },

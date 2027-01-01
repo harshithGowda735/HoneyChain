@@ -185,7 +185,9 @@ export function useHiveData() {
     const hivesWithTemp = realSensorHives.filter((h) => typeof h.temperature === 'number');
     const hivesWithHumidity = realSensorHives.filter((h) => typeof h.humidity === 'number');
     const hivesWithWeight = realSensorHives.filter(
-      (h) => (typeof h.weight === 'number' && h.weight > 0) || (typeof h.latestWeight === 'number' && h.latestWeight > 0)
+      (h) =>
+        (typeof h.weight === 'number' && Number.isFinite(h.weight) && h.weight >= 0) ||
+        (typeof h.latestWeight === 'number' && Number.isFinite(h.latestWeight) && h.latestWeight >= 0)
     );
     const hivesWithRawLoadCell = realSensorHives.filter(
       (h) => typeof h.rawLoadCell === 'number' && Number.isFinite(h.rawLoadCell)
@@ -199,12 +201,16 @@ export function useHiveData() {
       ? Math.round(hivesWithHumidity.reduce((acc, h) => acc + h.humidity, 0) / hivesWithHumidity.length)
       : null;
 
-    const avgWeight = hivesWithWeight.length > 0
-      ? (
-          hivesWithWeight.reduce((acc, h) => acc + (h.weight ?? h.latestWeight), 0) /
-          hivesWithWeight.length
-        ).toFixed(1)
+    const avgWeightNum = hivesWithWeight.length > 0
+      ? hivesWithWeight.reduce((acc, h) => acc + (h.weight ?? h.latestWeight), 0) /
+        hivesWithWeight.length
       : null;
+    const avgWeight =
+      avgWeightNum !== null
+        ? avgWeightNum < 1
+          ? avgWeightNum.toFixed(2)
+          : avgWeightNum.toFixed(1)
+        : null;
 
     const latestRawLoadCell = hivesWithRawLoadCell.length > 0
       ? Math.round(hivesWithRawLoadCell[0].rawLoadCell)
